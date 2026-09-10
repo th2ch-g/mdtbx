@@ -126,7 +126,8 @@ if $CHECK_ONLY; then
     echo "Configuration is valid. Planned commands:"
     echo "  Copy $INPUT_PDB to ${OUTPUT_DIR}/membrane_build/system.pdb"
     print_command "${memgen_command[@]}"
-    echo "  ${MDTBX[*]} amb2gro -p ${OUTPUT_DIR}/membrane_build/bilayer_system_lipid.top -x ${OUTPUT_DIR}/membrane_build/bilayer_system_lipid.crd --type parmed -o $OUTPUT_DIR"
+    echo "  Select the unique bilayer_*_lipid.top/.crd pair after sterol postprocessing"
+    echo "  ${MDTBX[*]} amb2gro --type parmed -o $OUTPUT_DIR"
     echo "  ${MDTBX[*]} add_ndx, centering_gro, and protein/lipid gen_posres"
     echo "  Copy MDP files from $MDP_SOURCE_DIR"
     exit 0
@@ -139,9 +140,18 @@ pushd "${OUTPUT_DIR}/membrane_build" > /dev/null
 "${memgen_command[@]}"
 popd > /dev/null
 
+shopt -s nullglob
+amber_topologies=("${OUTPUT_DIR}"/membrane_build/bilayer_*_lipid.top)
+shopt -u nullglob
+[[ ${#amber_topologies[@]} -eq 1 ]] ||
+    fail "Expected one parameterized membrane after sterol postprocessing"
+amber_topology="${amber_topologies[0]}"
+amber_coordinates="${amber_topology%.top}.crd"
+require_file "$amber_coordinates"
+
 "${MDTBX[@]}" amb2gro \
-    -p "${OUTPUT_DIR}/membrane_build/bilayer_system_lipid.top" \
-    -x "${OUTPUT_DIR}/membrane_build/bilayer_system_lipid.crd" \
+    -p "$amber_topology" \
+    -x "$amber_coordinates" \
     --type parmed \
     -o "$OUTPUT_DIR"
 "${MDTBX[@]}" add_ndx \

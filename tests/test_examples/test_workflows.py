@@ -218,3 +218,65 @@ def test_example_catalog_covers_every_top_level_area():
 
     for area in areas:
         assert f"]({area}/)" in catalog
+
+
+@pytest.mark.parametrize("variant", ("original", "noclash", "ambiguous", "missing_crd"))
+def test_membrane_setup_selects_the_native_parameterized_pair(tmp_path, variant):
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    fake = binary / "mdtbx"
+    fake.write_text(
+        "#!/usr/bin/env bash\nset -eu\n"
+        "command=$1\nshift\n"
+        "output=\nprevious=\ntopology=\ncoordinates=\n"
+        'for argument in "$@"; do\n'
+        '  case "$previous" in -o) output=$argument;; -p) topology=$argument;; -x) coordinates=$argument;; esac\n'
+        "  previous=$argument\ndone\n"
+        'case "$command" in\n'
+        "  cmd)\n"
+        "    suffix=system\n"
+        '    if [[ "$TEST_VARIANT" == noclash ]]; then suffix=system_noclash; fi\n'
+        '    touch "bilayer_${suffix}_lipid.top"\n'
+        '    if [[ "$TEST_VARIANT" != missing_crd ]]; then touch "bilayer_${suffix}_lipid.crd"; fi\n'
+        '    if [[ "$TEST_VARIANT" == ambiguous ]]; then touch bilayer_other_lipid.top; fi;;\n'
+        "  amb2gro)\n"
+        '    [[ -f "$topology" && -f "$coordinates" && "${topology%.top}" == "${coordinates%.crd}" ]]\n'
+        '    printf "%s\n" "$topology" > "$output/selected_topology.txt"\n'
+        '    touch "$output/gmx.gro" "$output/gmx.top";;\n'
+        '  gen_posres) touch "${output}_MOL.itp";;\n'
+        '  add_ndx|centering_gro) touch "$output";;\n'
+        "  *) exit 90;;\nesac\n"
+    )
+    fake.chmod(0o755)
+    input_pdb = tmp_path / "prepared.pdb"
+    input_pdb.write_text("END\n")
+    mdps = tmp_path / "mdps"
+    make_mdp_directory(mdps)
+    output = tmp_path / "run"
+    environment = dict(os.environ)
+    environment.update(
+        PATH=f"{binary}:{environment['PATH']}",
+        INPUT_PDB=str(input_pdb),
+        OUTPUT_DIR=str(output),
+        MDP_SOURCE_DIR=str(mdps),
+        TEST_VARIANT=variant,
+    )
+    result = subprocess.run(
+        ["bash", str(WORKFLOW_ROOT / "membrane_setup.sh")],
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    if variant in {"ambiguous", "missing_crd"}:
+        assert result.returncode != 0
+        assert not (output / "selected_topology.txt").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        expected = "system_noclash" if variant == "noclash" else "system"
+        assert (
+            (output / "selected_topology.txt")
+            .read_text()
+            .strip()
+            .endswith(f"bilayer_{expected}_lipid.top")
+        )
+        assert (output / "workflow.txt").is_file()

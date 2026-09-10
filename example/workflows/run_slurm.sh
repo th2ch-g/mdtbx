@@ -12,6 +12,7 @@ set -euo pipefail
 
 # Copy this file into run/, then edit this block for the target cluster.
 GROMACS_BIN="${GROMACS_BIN:-/path/to/installer/gmx}"
+MINIMIZATION_GROMACS_BIN="${MINIMIZATION_GROMACS_BIN:-$GROMACS_BIN}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SYSTEM_DIR="${SYSTEM_DIR:-$SCRIPT_DIR}"
 MAXWARN="${MAXWARN:-0}"
@@ -19,6 +20,7 @@ PRODUCTION_PREFIX="${PRODUCTION_PREFIX:-prd}"
 PRODUCTION_SEGMENTS="${PRODUCTION_SEGMENTS:-10}"
 MDRUN_LAUNCHER=(srun)
 MDRUN_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}")
+MINIMIZATION_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}" -nb cpu -pme cpu -bonded cpu -update cpu)
 
 CHECK_ONLY=false
 case "${1:-}" in
@@ -39,13 +41,14 @@ require_file() {
     [[ -f "$1" ]] || fail "File not found: $1"
 }
 
-[[ "$GROMACS_BIN" != /path/to/* ]] || fail "Edit GROMACS_BIN"
-[[ -x "$GROMACS_BIN" ]] || fail "GROMACS_BIN is not executable: $GROMACS_BIN"
-GROMACS_REALPATH="$(realpath "$GROMACS_BIN")" ||
-    fail "Cannot resolve GROMACS_BIN: $GROMACS_BIN"
-case "${GROMACS_BIN}:${GROMACS_REALPATH}" in
-    *"/.pixi/envs/"*) fail "Use installer GROMACS, not pixi GROMACS" ;;
-esac
+for binary in "$GROMACS_BIN" "$MINIMIZATION_GROMACS_BIN"; do
+    [[ "$binary" != /path/to/* ]] || fail "Edit GROMACS_BIN"
+    [[ -x "$binary" ]] || fail "GROMACS binary is not executable: $binary"
+    binary_realpath="$(realpath "$binary")" || fail "Cannot resolve GROMACS binary"
+    case "${binary}:${binary_realpath}" in
+        *"/.pixi/envs/"*) fail "Use installer GROMACS, not pixi GROMACS" ;;
+    esac
+done
 [[ "$PRODUCTION_SEGMENTS" =~ ^[1-9][0-9]*$ ]] ||
     fail "PRODUCTION_SEGMENTS must be a positive integer"
 [[ -d "$SYSTEM_DIR" ]] || fail "System directory not found: $SYSTEM_DIR"
@@ -60,6 +63,7 @@ if $CHECK_ONLY; then
     echo "  mini eq1 eq2 eq3 eq4 eq5 eq6"
     echo "  ${PRODUCTION_PREFIX}1..${PRODUCTION_PREFIX}${PRODUCTION_SEGMENTS}"
     echo "GROMACS: $GROMACS_BIN"
+    echo "CPU minimization: $MINIMIZATION_GROMACS_BIN"
     echo "This script does not submit itself. Use sbatch only after reviewing it."
     exit 0
 fi
@@ -67,52 +71,186 @@ fi
 [[ -n "${SLURM_JOB_ID:-}" ]] || fail "Run this script inside a Slurm allocation"
 cd "$SYSTEM_DIR"
 
+validate_stage() {
+    local stage="$1"
+    [[ -s "${stage}.gro" && -s "${stage}.log" ]] || fail "Missing outputs: $stage"
+    if [[ "$stage" == mini ]]; then
+        awk '
+            function finite(value) {
+                return value ~ /^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/
+            }
+            FNR == NR {if ($1 == "emtol") limit=$3; next}
+            /Potential Energy[[:space:]]*=/ {energy=$4; have_energy=1}
+            /Maximum force[[:space:]]*=/ {force=$4; have_force=1}
+            /Finished mdrun/ {finished=1}
+            /force on at least one atom is not finite/ {invalid=1}
+            END {
+                if (!finished || invalid || !have_force || !have_energy ||
+                    !finite(force) || !finite(energy) || limit <= 0 ||
+                    force < 0 || force > limit) exit 1
+            }
+        ' "${stage}.processed.mdp" "${stage}.log" ||
+            fail "Minimization did not reach its finite-force criterion; inspect mini.log"
+    else
+        [[ -s "${stage}.cpt" ]] || fail "Missing checkpoint: $stage"
+        awk '/LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
+            END {exit invalid}' "${stage}.mdrun.log" || fail "Numerical warning in $stage"
+        awk '
+            FNR == NR {
+                if ($1 == "nsteps") {steps=$3; have_steps=1}
+                if ($1 == "init-step") initial=$3
+                next
+            }
+            /^[[:space:]]*Step[[:space:]]+Time[[:space:]]*$/ {
+                getline; last=$1; have_last=1
+            }
+            /Finished mdrun/ {finished=1}
+            /LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
+            END {if (!finished || invalid || !have_steps || !have_last || last != steps+initial) exit 1}
+        ' "${stage}.processed.mdp" "${stage}.log" || fail "Incomplete or unstable stage: $stage"
+    fi
+}
+
+# Canonical setup writes a self-contained topology and its restraint includes here.
+stage_fingerprint() {
+    local file
+    for file in "$@" gmx.top index.ndx ./*.itp "${BASH_SOURCE[0]}"; do
+        [[ -f "$file" ]] || continue
+        sha256sum "$file" | awk '{print $1}'
+    done | sha256sum | awk '{print $1}'
+}
+
 run_stage() {
     local stage="$1"
     local mdp="$2"
     local previous_structure="$3"
     local previous_checkpoint="${4:-}"
-    local restraint_reference="gmx.gro"
+    local restraint_reference="${5:-gmx.gro}"
+    local engine="$GROMACS_BIN"
+    local options=("${MDRUN_OPTIONS[@]}")
+    if [[ "$stage" == mini ]]; then
+        engine="$MINIMIZATION_GROMACS_BIN"
+        options=("${MINIMIZATION_OPTIONS[@]}")
+    fi
     if [[ "$stage" =~ ^eq[1-6]$ ]]; then
         restraint_reference="$previous_structure"
     fi
 
-    if [[ -f "${stage}.gro" ]]; then
-        echo "Skipping completed stage: $stage"
+    for file in "$mdp" "$previous_structure" "$restraint_reference"; do
+        require_file "$file"
+    done
+    if [[ -n "$previous_checkpoint" ]]; then
+        require_file "$previous_checkpoint"
+    fi
+    local signature
+    signature="$(stage_fingerprint "$mdp" "$previous_structure" \
+        "$previous_checkpoint" "$restraint_reference" "$engine")"
+    if [[ -f "${stage}.inputs.sha256" ]]; then
+        [[ "$(cat "${stage}.inputs.sha256")" == "$signature" ]] ||
+            fail "Inputs changed for $stage; use a separate run directory"
+    else
+        for suffix in tpr cpt gro log xtc trr edr; do
+            [[ ! -e "${stage}.${suffix}" ]] || fail "Unrecorded output: ${stage}.${suffix}"
+        done
+        printf '%s\n' "$signature" > "${stage}.inputs.sha256"
+    fi
+    if [[ -f "${stage}.outputs.sha256" ]]; then
+        sha256sum --status -c "${stage}.prepared.sha256" || fail "Changed TPR inputs: $stage"
+        sha256sum --status -c "${stage}.outputs.sha256" || fail "Changed completed outputs: $stage"
+        validate_stage "$stage"
+        echo "Validated completed stage: $stage"
         return
     fi
 
-    if [[ ! -f "${stage}.tpr" ]]; then
-        if [[ -n "$previous_checkpoint" ]]; then
-            [[ -f "$previous_checkpoint" ]] ||
-                fail "Checkpoint required for continuation: $previous_checkpoint"
-        fi
-        grompp_command=(
-            "$GROMACS_BIN" grompp
+    if [[ -f "${stage}.prepared.sha256" ]]; then
+        sha256sum --status -c "${stage}.prepared.sha256" || fail "Changed prepared inputs: $stage"
+    else
+        [[ ! -e "${stage}.tpr" ]] || fail "Incomplete grompp: $stage"
+        local grompp_command=(
+            "$engine" grompp
             -f "$mdp"
             -c "$previous_structure"
             -r "$restraint_reference"
             -p gmx.top
             -n index.ndx
             -o "${stage}.tpr"
+            -po "${stage}.processed.mdp"
             -maxwarn "$MAXWARN"
         )
         if [[ -n "$previous_checkpoint" ]]; then
             grompp_command+=(-t "$previous_checkpoint")
         fi
-        "${grompp_command[@]}"
+        "${grompp_command[@]}" > "${stage}.grompp.log" 2>&1
+        sha256sum "${stage}.tpr" "${stage}.processed.mdp" "${stage}.grompp.log" \
+            > "${stage}.prepared.sha256"
     fi
 
-    mdrun_command=(
+    if [[ "$stage" == mini && -e mini.log ]]; then
+        validate_stage mini
+        sha256sum mini.gro mini.log mini.mdrun.log > mini.outputs.sha256
+        return
+    fi
+    local mdrun_command=(
         "${MDRUN_LAUNCHER[@]}"
-        "$GROMACS_BIN" mdrun
+        "$engine" mdrun
         -deffnm "$stage"
-        "${MDRUN_OPTIONS[@]}"
+        "${options[@]}"
     )
     if [[ -f "${stage}.cpt" ]]; then
         mdrun_command+=(-cpi "${stage}.cpt" -append)
     fi
-    "${mdrun_command[@]}"
+    "${mdrun_command[@]}" 2>&1 | tee -a "${stage}.mdrun.log"
+    validate_stage "$stage"
+    local outputs=("${stage}.gro" "${stage}.log" "${stage}.mdrun.log")
+    if [[ "$stage" != mini ]]; then
+        outputs+=("${stage}.cpt")
+    fi
+    sha256sum "${outputs[@]}" > "${stage}.outputs.sha256"
+}
+
+build_production_reference() {
+    local stage="$1"
+    local coordinates="$2"
+    local reference="${stage}.reference.gro"
+    local metadata
+    local mode fx fy fz
+    local x0 y0 z0 extra0 x y z extra sx sy sz
+    if [[ -s "$reference" ]]; then
+        printf '%s\n' "$reference"
+        return
+    fi
+    metadata="$("$GROMACS_BIN" dump -s "${PRODUCTION_PREFIX}1.tpr" 2> /dev/null | awk '
+        /refcoord-scaling[[:space:]]*=/ {scaling=tolower($3)}
+        /#posres_xA[[:space:]]*=/ {count+=$3}
+        /posres-com\[/ && !found {
+            line=$0; sub(/^.*\{[[:space:]]*/, "", line); gsub(/[},]/, " ", line)
+            com=line; found=1
+        }
+        END {
+            if (count > 0 && scaling == "com") {
+                if (!found) exit 1
+                print "com", com
+            } else print "fixed"
+        }
+    ')" || fail "Cannot inspect the production restraint reference"
+    read -r mode fx fy fz <<< "$metadata"
+    if [[ "$mode" == fixed ]]; then
+        printf '%s\n' eq6.gro
+        return
+    fi
+    read -r x0 y0 z0 extra0 < <(tail -n 1 eq6.gro)
+    read -r x y z extra < <(tail -n 1 "$coordinates")
+    [[ -z "$extra0" && -z "$extra" ]] ||
+        fail "COM reference continuation requires orthorhombic boxes"
+    read -r sx sy sz < <(
+        awk -v fx="$fx" -v fy="$fy" -v fz="$fz" \
+            -v x0="$x0" -v y0="$y0" -v z0="$z0" -v x="$x" -v y="$y" -v z="$z" \
+            'BEGIN {printf "%.9f %.9f %.9f\n", fx*(x-x0), fy*(y-y0), fz*(z-z0)}'
+    )
+    "$GROMACS_BIN" editconf -f eq6.gro -translate "$sx" "$sy" "$sz" \
+        -box "$x" "$y" "$z" -noc -o "$reference" > "${stage}.reference.log" 2>&1
+    [[ -s "$reference" ]] || fail "Missing production restraint reference: $reference"
+    printf '%s\n' "$reference"
 }
 
 run_stage mini mini.mdp gmx.gro
@@ -129,10 +267,15 @@ done
 
 for segment in $(seq 1 "$PRODUCTION_SEGMENTS"); do
     stage="${PRODUCTION_PREFIX}${segment}"
+    restraint_reference=eq6.gro
+    if ((segment > 1)); then
+        restraint_reference="$(build_production_reference "$stage" "${previous_stage}.gro")"
+    fi
     run_stage \
         "$stage" \
         prd.mdp \
         "${previous_stage}.gro" \
-        "${previous_stage}.cpt"
+        "${previous_stage}.cpt" \
+        "$restraint_reference"
     previous_stage="$stage"
 done

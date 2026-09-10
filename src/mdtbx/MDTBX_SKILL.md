@@ -96,6 +96,9 @@ existing workflow to the task; explain necessary deviations from its protocol.
   parameters, box, and restraints. Its `PREORIENTED=true` default preserves
   the input orientation; set it to `false` when Packmol-Memgen should orient
   the protein with MEMEMBED. Verify the intended orientation and packing.
+  Inspect final lipid counts after removing lipids that clash with sterols or
+  cross small solute rings; the initial packing ratio alone does not describe
+  the final composition.
 - Inspect generated coordinates, topology, index groups, restraints, and MDP
   files before continuing. Template temperatures and durations are protocol
   choices to review for the requested calculation.
@@ -151,10 +154,14 @@ Consult the catalog for REMD, PLUMED, collective variables, and other methods.
 - Setup scripts require a new output directory and retain failed
   intermediates. Choose a fresh output path or move the incomplete directory
   aside before retrying.
-- `run_slurm.sh` treats a stage's `.gro` as its completion marker, reuses an
-  existing `.tpr`, and resumes from `.cpt` with `-append`. This is suitable for
-  unchanged inputs. After changing MDP, topology, or coordinates, move the old
-  stage outputs aside so the inputs are regenerated and reviewed.
+- `run_slurm.sh` checks input and output hashes, the minimization force
+  criterion, and the final MD step before treating a stage as complete.
+  Preserve the runner, canonical local topology files, selected GROMACS
+  installation, TPR, checkpoint, and checksum receipts for a restart.
+  Equilibration references the preceding structure; restrained production
+  references the final equilibration structure with COM pressure scaling
+  preserved between orthorhombic segments.
+  `MINIMIZATION_GROMACS_BIN` can select a double-precision CPU binary.
 - `analyze.sh` may replace existing results with the same names. Select a new
   output directory to retain an earlier analysis.
 - For a production GPU failure, confirm the selected GROMACS build first.
