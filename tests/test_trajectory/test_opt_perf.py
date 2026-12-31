@@ -218,3 +218,26 @@ class TestOptPerfRun:
 
         assert (tmp_path / "reports" / "best.json").is_file()
         assert (tmp_path / "reports" / "history.csv").is_file()
+
+
+def test_trials_use_the_assigned_devices():
+    from mdtbx.trajectory.opt_perf import _visible_devices
+
+    assert _visible_devices(2, None) == "0,1"
+    assert _visible_devices(1, "3,GPU-abc") == "3"
+    assert _visible_devices(0, "3") == ""
+    with pytest.raises(ValueError, match="2 GPUs requested"):
+        _visible_devices(2, "3")
+
+
+def test_relative_run_input_is_available_in_the_trial_directory(tmp_path):
+    from mdtbx.trajectory.opt_perf import _link_run_inputs
+
+    (tmp_path / "prd.tpr").write_text("input")
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+
+    _link_run_inputs(tmp_path, trial_dir)
+    _link_run_inputs(tmp_path, trial_dir)
+
+    assert (trial_dir / "prd.tpr").read_text() == "input"

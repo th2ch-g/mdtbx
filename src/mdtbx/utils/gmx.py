@@ -1,9 +1,4 @@
-"""Helpers shared by the GROMACS-backed subcommands.
-
-Centralizes three patterns that were copy-pasted across cv/ and trajectory/:
-the optional `-n <index>` flag, the 0-based -> 1-based atom-id conversion, and
-the "write a temp file, read it, delete it" dance around gmx output.
-"""
+"""Helpers shared by the GROMACS-backed subcommands."""
 
 import os
 import tempfile
@@ -14,18 +9,6 @@ from pathlib import Path
 def gmx_index_args(index):
     """Return the gmx index option as argv elements."""
     return ["-n", str(index)] if index is not None else []
-
-
-def to_gmx_index(indices):
-    """Convert 0-based atom indices to a sorted list of 1-based GROMACS atom ids."""
-    return sorted(i + 1 for i in indices)
-
-
-def remove_gmx_backups(directory="."):
-    """Remove GROMACS backup files from one directory."""
-    for path in Path(directory).glob("#*#"):
-        if path.is_file() or path.is_symlink():
-            path.unlink()
 
 
 @contextmanager

@@ -1,29 +1,9 @@
-# grompp setting
-MAXWARN = 10
-
 # thermodynamics
 GAS_CONSTANT_KJ = 0.00831446261815324  # kJ/(mol K)
 
 # tleap settings
 SYSTEM_NAME = "SYS"
 AVOGADRO_CONST = 6.022  # 10**23 mol^-1
-
-# ref: https://pubs.acs.org/doi/10.1021/acs.jcim.1c00794
-WATER_DENSITY = 0.997  # g/cm^3
-WATER_WEGITH = 18  # g/mol
-WATER_VOLUME = WATER_WEGITH / WATER_DENSITY / AVOGADRO_CONST / 100  # nm^3/number
-
-TIP3P_DENSITY = 0.980  # g/cm^3
-TIP3P_VOLUME = WATER_WEGITH / TIP3P_DENSITY / AVOGADRO_CONST / 100  # nm^3/number
-
-TIP4P_DENSITY = 0.994  # g/cm^3
-TIP4P_VOLUME = WATER_WEGITH / TIP4P_DENSITY / AVOGADRO_CONST / 100  # nm^3/number
-
-TIP5P_DENSITY = 0.985  # g/cm^3
-TIP5P_VOLUME = WATER_WEGITH / TIP5P_DENSITY / AVOGADRO_CONST / 100  # nm^3/number
-
-OPC_DENSITY = 0.997  # g/cm^3
-OPC_VOLUME = WATER_WEGITH / OPC_DENSITY / AVOGADRO_CONST / 100  # nm^3/number
 
 # gaussian setting
 # ref: https://qiita.com/Ag_smith/items/430e9efb32a855d4c511

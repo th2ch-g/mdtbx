@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from ..logger import generate_logger
-from ..utils.gmx import gmx_index_args, remove_gmx_backups
+from ..utils.gmx import gmx_index_args
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -176,6 +176,8 @@ def run(args):
     trial_dir = Path(args.trial_dir)
     output_topology = trial_dir / "rmmol_top.tpr"
     output_structure = trial_dir / "rmmol_top.gro"
+    if output_topology.resolve() == ref_structure.resolve():
+        raise ValueError(f"--ref_structure would be overwritten: {ref_structure}")
 
     # topology conversion
     cmd = [
@@ -199,11 +201,41 @@ def run(args):
     ]
     run_cmd(cmd, log="rmmol_top.gro generated")
 
+    def run_pbc(source, output, *, skip):
+        run_cmd(
+            [
+                "gmx",
+                "trjconv",
+                "-f",
+                str(source),
+                "-s",
+                str(ref_structure),
+                *gmx_index_args(args.index),
+                "-o",
+                str(output),
+                "-center",
+                "-pbc",
+                args.pbc,
+                "-skip",
+                str(skip),
+            ],
+            input=_pbc_selection_input(args, "System"),
+            log=f"{output} generated",
+        )
+
     for cycle_dir in cycle_dirs:
         combined_path = cycle_dir / f"tmp_all{ext}"
         pbc_path = cycle_dir / f"tmp_all_pbc{ext}"
         cycle_output = cycle_dir / f"prd_all{ext}"
         trj_files = cycle_trajectories[cycle_dir]
+        temporary = [combined_path]
+        # Replicas are independent, so jumps must be removed before joining them.
+        if args.pbc == "nojump":
+            trj_files = []
+            for number, trajectory in enumerate(cycle_trajectories[cycle_dir]):
+                trj_files.append(cycle_dir / f"tmp_nojump{number}{ext}")
+                run_pbc(trajectory, trj_files[-1], skip=1)
+            temporary.extend(trj_files)
         # trjcat
         if len(trj_files) > 1:
             cmd = [
@@ -224,28 +256,25 @@ def run(args):
             shutil.copy2(trj_files[0], combined_path)
             LOGGER.info(f"{combined_path} copied")
 
-        # trjconv
-        cmd = [
-            "gmx",
-            "trjconv",
-            "-f",
-            str(combined_path),
-            "-s",
-            str(ref_structure),
-            *gmx_index_args(args.index),
-            "-o",
-            str(pbc_path),
-            "-center",
-            "-pbc",
-            args.pbc,
-            "-skip",
-            str(args.skip),
-        ]
-        run_cmd(
-            cmd,
-            input=_pbc_selection_input(args, "System"),
-            log=f"{pbc_path} generated",
-        )
+        if args.pbc == "nojump":
+            run_cmd(
+                [
+                    "gmx",
+                    "trjconv",
+                    "-f",
+                    str(combined_path),
+                    "-s",
+                    str(ref_structure),
+                    "-o",
+                    str(pbc_path),
+                    "-skip",
+                    str(args.skip),
+                ],
+                input="System\n",
+                log=f"{pbc_path} generated",
+            )
+        else:
+            run_pbc(combined_path, pbc_path, skip=args.skip)
 
         cmd = [
             "gmx",
@@ -272,13 +301,11 @@ def run(args):
         )
 
         # rm
-        combined_path.unlink(missing_ok=True)
-        remove_gmx_backups(cycle_dir)
-        LOGGER.info(f"{combined_path} and GROMACS backup files removed")
+        for path in temporary:
+            path.unlink(missing_ok=True)
 
     c_cmd = "c\n" * n_cycle
     combined_path = trial_dir / f"tmp_all{ext}"
-    pbc_path = trial_dir / f"tmp_all_pbc{ext}"
     output_path = trial_dir / f"prd_all{ext}"
 
     # trjcat
@@ -294,32 +321,11 @@ def run(args):
     ]
     run_cmd(cmd, input=c_cmd, log=f"{combined_path} generated")
 
-    # trjconv
     cmd = [
         "gmx",
         "trjconv",
         "-f",
         str(combined_path),
-        "-s",
-        str(ref_structure),
-        *gmx_index_args(args.index),
-        "-o",
-        str(pbc_path),
-        "-center",
-        "-pbc",
-        args.pbc,
-    ]
-    run_cmd(
-        cmd,
-        input=_pbc_selection_input(args, "System"),
-        log=f"{pbc_path} generated",
-    )
-
-    cmd = [
-        "gmx",
-        "trjconv",
-        "-f",
-        str(pbc_path),
         "-s",
         str(ref_structure),
         *gmx_index_args(args.index),
@@ -341,9 +347,6 @@ def run(args):
     for cycle_dir in cycle_dirs:
         (cycle_dir / f"tmp_all_pbc{ext}").unlink(missing_ok=True)
     combined_path.unlink(missing_ok=True)
-    pbc_path.unlink(missing_ok=True)
-    remove_gmx_backups(trial_dir)
-    LOGGER.info(f"{combined_path} and GROMACS backup files removed")
 
     if not args.keep_cycle_trj:
         for cycle_dir in cycle_dirs:

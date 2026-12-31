@@ -223,8 +223,8 @@ class TestPcaRun:
         eigenvec_trj.time = np.array([-1.0, 0.0, 4.0, 1.0])
         eigenvec_trj.save_trr(str(eigenvec_path))
 
-        eigenval_path.write_text("1 4.0\n2 1.0\n")
-        proj_path.write_text("0.1 0.2\n0.3 0.4\n")
+        eigenval_path.write_text("1 4.0\n2 1.0\n3 5.0\n")
+        proj_path.write_text("0 0.1\n1 0.3\n\n0 0.2\n1 0.4\n")
 
         _mock_gmx_outputs(
             monkeypatch,
@@ -253,12 +253,12 @@ class TestPcaRun:
         data = np.load(str(out_npz))
         saved_pc = np.load(str(out))
 
-        assert np.allclose(saved_pc, np.loadtxt(str(proj_path)))
+        assert np.allclose(saved_pc, [[0.1, 0.2], [0.3, 0.4]])
         assert data["components"].shape == (2, traj.n_atoms, 3)
         assert data["mean_xyz"].shape == (traj.n_atoms, 3)
         assert data["atom_names"].shape == (traj.n_atoms,)
         assert data["explained_variance"].tolist() == pytest.approx([4.0, 1.0])
-        assert data["explained_variance_ratio"].tolist() == pytest.approx([0.8, 0.2])
+        assert data["explained_variance_ratio"].tolist() == pytest.approx([0.4, 0.1])
         assert not list(tmp_path.glob("mdtbx-pca-*"))
 
     def test_output_npz_with_gmx_single_component(
@@ -295,7 +295,7 @@ class TestPcaRun:
         eigenvec_trj.save_trr(str(eigenvec_path))
 
         eigenval_path.write_text("1 4.0\n")
-        proj_path.write_text("0.1\n0.3\n")
+        proj_path.write_text("0 0.1\n1 0.3\n")
 
         _mock_gmx_outputs(
             monkeypatch,
@@ -352,7 +352,7 @@ def test_load_gmx_projections_removes_time_column(tmp_path):
     from mdtbx.cv.pca import _load_gmx_projections
 
     projections = tmp_path / "proj.xvg"
-    projections.write_text("0.0 1.0 2.0\n1.0 3.0 4.0\n")
+    projections.write_text("0.0 1.0\n1.0 3.0\n\n0.0 2.0\n1.0 4.0\n")
 
     values = _load_gmx_projections(projections, n_components=2)
 

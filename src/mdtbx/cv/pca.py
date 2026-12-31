@@ -87,24 +87,15 @@ def _save_pca_metadata(output_npz, pc, pca_model, trj, atom_indices_cal, args):
     )
 
 
-def _extract_values_from_xvg(path, n_values):
-    values = np.atleast_2d(np.loadtxt(path))
-    values = values[:, -1]
-    if values.shape[0] < n_values:
-        raise ValueError(f"Not enough values in {path}: expected {n_values}")
-    return values[:n_values]
-
-
 def _load_gmx_projections(path, n_components):
+    """Read the time-score blocks that gmx anaeig writes one after another."""
     values = np.loadtxt(path, ndmin=2)
-    if values.shape[1] == n_components + 1:
-        return values[:, 1:]
-    if values.shape[1] != n_components:
-        raise ValueError(
-            f"Unexpected projection columns in {path}: "
-            f"expected {n_components} scores with an optional time column"
-        )
-    return values
+    if values.shape[1] != 2 or len(values) % n_components:
+        raise ValueError(f"Expected {n_components} time-score blocks in {path}")
+    blocks = values.reshape(n_components, -1, 2)
+    if not np.array_equal(blocks[:, :, 0], np.tile(blocks[0, :, 0], (n_components, 1))):
+        raise ValueError(f"Projection blocks in {path} have different times")
+    return blocks[:, :, 1].T
 
 
 def _save_gmx_pca_metadata(
@@ -119,7 +110,10 @@ def _save_gmx_pca_metadata(
 
     average_trj = md.load(average_structure_path)
     eigenvec_trj = md.load(eigenvector_path, top=average_structure_path)
-    eigenvalues = _extract_values_from_xvg(eigenvalue_path, args.n_components)
+    all_eigenvalues = np.loadtxt(eigenvalue_path, ndmin=2)[:, -1]
+    eigenvalues = all_eigenvalues[: args.n_components]
+    if len(eigenvalues) < args.n_components:
+        raise ValueError(f"Not enough eigenvalues in {eigenvalue_path}")
 
     time = getattr(eigenvec_trj, "time", None)
     if time is None or len(time) == 0:
@@ -134,7 +128,7 @@ def _save_gmx_pca_metadata(
         raise ValueError("Not enough eigenvector frames in eigenvec.trr")
 
     atom_indices = np.arange(average_trj.n_atoms)
-    eigenvalue_sum = eigenvalues.sum()
+    eigenvalue_sum = all_eigenvalues.sum()
     if np.isclose(eigenvalue_sum, 0.0):
         explained_variance_ratio = np.zeros_like(eigenvalues)
     else:
