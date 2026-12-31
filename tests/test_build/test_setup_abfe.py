@@ -30,7 +30,7 @@ def _args(tmp_path):
     topology = tmp_path / "system.top"
     structure = tmp_path / "system.pdb"
     mdp.write_text(
-        "integrator = md\n"
+        "integrator = md\nref_t = 310\n"
         "nsteps = 10\n"
         "vdwtype = Cut-off\n"
         "pull = yes\n"

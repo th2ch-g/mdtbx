@@ -12,15 +12,15 @@ path without rates suggests PaCS-MD followed by `md-msm`.
 MDP templates are in `mdp/solution` and `mdp/membrane` of `md-setup`. Values that
 belong to one system are marked there; replace all of them:
 
-| method                | template          | replace                                     |
-| --------------------- | ----------------- | ------------------------------------------- |
-| temperature REMD      | `tremd.mdp`       | `ref_t`, `gen_temp` per replica             |
-| REST2                 | `prd.mdp`         | nothing; the topology is scaled             |
-| distance umbrella     | `us_dist.mdp`     | `TARGET_DISTANCE` (nm), index groups, `k`   |
-| dihedral umbrella     | `us_dih.mdp`      | six groups, `pbcatom`, `init` (degree), `k` |
-| AWH                   | `awh_dist.mdp`    | groups, range (nm), diffusion constant      |
-| PaCS-MD               | `pacsmd.mdp`      | cycle length                                |
-| flat-bottom restraint | `prd_fltbtmr.mdp` | groups, `pbcatom`, radius                   |
+| method                | template          | replace                                   |
+| --------------------- | ----------------- | ----------------------------------------- |
+| temperature REMD      | `tremd.mdp`       | `ref_t` per replica                       |
+| REST2                 | `prd.mdp`         | nothing; the topology is scaled           |
+| distance umbrella     | `us_dist.mdp`     | `TARGET_DISTANCE` (nm), index groups, `k` |
+| dihedral umbrella     | `us_dih.mdp`      | groups, `pbcatom`, `TARGET_DIHEDRAL`, `k` |
+| AWH                   | `awh_dist.mdp`    | groups, range (nm), diffusion constant    |
+| PaCS-MD               | `pacsmd.mdp`      | cycle length                              |
+| flat-bottom restraint | `prd_fltbtmr.mdp` | groups, `pbcatom`, radius                 |
 
 Setting up one method in detail: `references/replica_exchange.md`,
 `references/umbrella.md`, `references/pacs.md`.
@@ -28,8 +28,9 @@ Setting up one method in detail: `references/replica_exchange.md`,
 ## Checks, besides md-check
 
 - Replicas or windows differ only in what defines them:
-  `compare.py rep*/run.tpr --expect ref-t` (temperature), `--expect init`
-  (umbrella), nothing (REST2).
+  `compare.py rep*/run.tpr --expect ref-t` (temperature),
+  `--expect pull-coord1-init` (umbrella; add `pull-coord1-k` if it varies),
+  nothing (REST2).
 - Each replica starts from an equilibrated structure for its own condition.
 - The same time is discarded everywhere; state how it was chosen.
 - The profile from the first and second half agree within the error, and so do

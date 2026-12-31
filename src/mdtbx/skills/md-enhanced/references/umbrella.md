@@ -30,6 +30,10 @@ TPR and combines the windows with MBAR, with periodic distances for dihedrals:
 mdtbx cmd python SKILL/scripts/pmf.py --tpr win*/us.tpr --pullx win*/us_pullx.xvg -b 200 -o pmf.csv
 ```
 
+Other pull coordinates must have the same bias in every window; the profile then
+describes the system with that bias, and the output lists them. Windows that
+restrain two coordinates at varying centres need a two-dimensional analysis.
+
 It stops when neighbouring windows do not overlap. Compare once with
 
 ```bash

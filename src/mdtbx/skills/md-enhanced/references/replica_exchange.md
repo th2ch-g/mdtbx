@@ -12,8 +12,9 @@ mdtbx gen_temperatures --pdes 0.25 --tlow 300 --thigh 400 --nw WATERS --np PROTE
 
 `--nw` counts water molecules, `--np` protein atoms. `--pc 1`: bonds to hydrogen
 constrained; `--wc 3`: rigid water. Set `ref_t` of every temperature group,
-equilibrate each replica at its temperature (NVT, or NPT without exchange), and
-run production at constant volume or with the same barostat everywhere.
+and equilibrate each replica at its temperature. For production at constant volume
+every replica must have the same box: equilibrate the density once, then only NVT.
+With pressure coupling, use the same barostat and pressure everywhere.
 
 ## REST2 (heating only part of the system)
 
@@ -42,6 +43,10 @@ mpirun -np N gmx_mpi mdrun -deffnm run -multidir rep{1..N} -replex 1000 -ntomp 1
 mpirun -np N gmx_mpi mdrun -deffnm run -multidir rep{1..N} -replex 1000 -plumed plumed.dat -hrex
 ```
 
+PLUMED built into GROMACS 2025.0 to 2026.4 (`mdrun -plumed` without the patch) treats
+each replica of `-multidir` as if it were alone (issue 5684): use a patched
+version, or 2025.6, 2026.5, or later.
+
 Keep every `.cpt`; continue all replicas together from checkpoints of the same
 step, with `-cpi run.cpt`.
 
@@ -50,10 +55,10 @@ step, with `-cpi run.cpt`.
 - `Repl  average probabilities` in the first log: 0.1–0.4 between all neighbours.
   One low value divides the ladder in two.
 - Replicas travel from end to end, several times. Follow them with
-  `demux.pl rep1/run.log EXTRA`, where EXTRA = replex / nstxout-compressed − 1
-  when frames are saved more rarely than exchanges are tried (the script is in the
-  `bin` directory of an installer GROMACS); then
-  `gmx trjcat -f rep*/run.xtc -demux replica_index.xvg` gives continuous
-  trajectories.
+  `demux.pl rep1/run.log` (in the `bin` directory of an installer GROMACS); then
+  `gmx trjcat -f rep{1..N}/run.xtc -demux replica_index.xvg` gives continuous
+  trajectories. When frames are saved more often than exchanges are tried, give
+  `demux.pl` the second argument replex / nstxout-compressed − 1. Write `rep{1..N}`
+  as in the run: `rep*` puts `rep10` before `rep2` and mixes the replicas.
 - `rep1/run.xtc` is a trajectory at one _condition_, with jumps between
   structures. Use it for averages, never for kinetics.

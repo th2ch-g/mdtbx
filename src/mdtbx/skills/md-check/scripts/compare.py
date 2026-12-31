@@ -1,7 +1,8 @@
 """List every run parameter that differs between TPR files.
 
 Windows of one calculation must differ only in what defines them, for example
-init-lambda-state, ref-t, or a pull reference. Exits with 1 on anything else.
+init-lambda-state, ref-t, or pull-coord1-init, and no two may be the same.
+Exits with 1 otherwise.
 """
 
 import argparse
@@ -13,9 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from facts import read_run_parameters  # noqa: E402
 
-# Random numbers, the starting point, and the pair-list radius that grompp derives
-# from the tolerance differ without changing the ensemble.
-IGNORED = {"ld-seed", "init-step", "rlist"}
+IGNORED = {"ld-seed"}
 # grompp sets these from another parameter.
 DERIVED = {"ensemble-temperature": "ref-t"}
 
@@ -55,6 +54,14 @@ def main(argv=None):
     found = differences(parameters)
     derived = {name for name, source in DERIVED.items() if source in args.expect}
     unexpected = sorted(set(found) - set(args.expect) - IGNORED - derived)
+    # grompp derives the pair-list radius unless the tolerance is negative.
+    if all(item.get("verlet-buffer-tolerance", -1) > 0 for item in parameters):
+        unexpected = [name for name in unexpected if name != "rlist"]
+    windows = {}
+    for path, item in zip(args.tpr, parameters):
+        key = json.dumps([item.get(name) for name in args.expect])
+        windows.setdefault(key, []).append(path)
+    repeated = [paths for paths in windows.values() if args.expect and len(paths) > 1]
     missing = sorted(set(args.expect) - set(found))
     print(
         json.dumps(
@@ -63,11 +70,12 @@ def main(argv=None):
                 "differences": found,
                 "unexpected": unexpected,
                 "expected_but_equal": missing,
+                "repeated_windows": repeated,
             },
             indent=2,
         )
     )
-    return 1 if unexpected or missing else 0
+    return 1 if unexpected or missing or repeated else 0
 
 
 if __name__ == "__main__":

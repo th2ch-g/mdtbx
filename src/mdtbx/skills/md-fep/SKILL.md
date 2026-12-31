@@ -61,8 +61,11 @@ not repair missing overlap.
 
 ## Known traps
 
-- Do not combine `vdwtype = PME` with free energy in GROMACS 2025 or later; see
-  `references/absolute.md`. Earlier results made that way must be recalculated.
+- Do not combine `vdwtype = PME` with free energy in GROMACS 2025.0 to 2026.4
+  (fixed in 2025.6 and 2026.5); see `references/absolute.md`. Earlier results made
+  that way must be recalculated.
+- The same versions give a slightly wrong pressure when atoms are perturbed (issue
+  5730); it matters when many atoms are.
 - A net charge change needs a finite-size correction (or a co-alchemical ion);
   mdtbx does not calculate one. Ask the user.
 - `--temperature` replaces `ref_t` of the MDP. Leave it out to use the MDP.

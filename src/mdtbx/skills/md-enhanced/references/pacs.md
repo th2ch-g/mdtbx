@@ -11,7 +11,8 @@ short MD runs start from the structures furthest along a coordinate.
   concatenated series, or false transitions appear between the ends.
 - Every run repeats its starting structure as the first frame. `pacs_trjcat` drops
   it for all runs except cycle 0, of which it uses only `replica001`. With n
-  frames per run the result has n + Σ replicas × (n − 1) frames. Check this
+  frames per run the result has n + Σ replicas × (n − 1) frames, summed over
+  cycle 1 and later. Check this
   before reshaping.
 - The distribution along the path is not an equilibrium one. Use the Markov
   model for free energies and rates.

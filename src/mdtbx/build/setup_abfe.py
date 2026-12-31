@@ -118,7 +118,7 @@ def add_subcmd(subparsers):
         "--dispersion",
         choices=["lj-pme", "correction"],
         default="lj-pme",
-        help="Long-range dispersion: LJ-PME (GROMACS 2024 or earlier; newer ones "
+        help="Long-range dispersion: LJ-PME (not GROMACS 2025.0 to 2026.4, which "
         "give wrong energies) or a plain cut-off with DispCorr = EnerPres",
     )
     parser.add_argument(

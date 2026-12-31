@@ -22,20 +22,22 @@ mdtbx analyze_abfe --path abfe -b 2000 --symmetry-number 1
   with `--anchors` (atom numbers from 1: three of the receptor, three of the
   ligand). Reject anchors in flexible loops and angles near 0° or 180°. Show the
   user the chosen atoms and geometry from `abfe_manifest.json`.
-- Long-range dispersion: the default is LJ-PME in all legs. **GROMACS 2025.1 to
-  2026.3 give wrong energies when LJ-PME is combined with free energy** (tens of
-  kJ/mol); 2022.5, 2023.3, and 2024.5 are correct. mdtbx refuses the wrong
-  combination. Ask the user to choose: an older GROMACS, or `--dispersion
-correction` (cut-off with `DispCorr = EnerPres`), which runs on the GPU and
-  is much faster but assumes a uniform medium around the ligand.
+- Long-range dispersion: the default is LJ-PME in all legs. **GROMACS 2025.0 to
+  2026.4 give wrong energies when LJ-PME is combined with free energy** (issue
+  5716, tens of kJ/mol; fixed in 2025.6 and 2026.5), and mdtbx refuses them. A
+  2022.5 build crashed in one van der Waals window that ran in 2023.3 and 2024.5.
+  Ask the user to choose: another GROMACS, or `--dispersion correction` (cut-off
+  with `DispCorr = EnerPres`), which runs on the GPU and is much faster but
+  assumes a uniform medium around the ligand.
 - `--lj-pme-comb-rule Geometric` only for OPLS-type force fields.
 - `--symmetry-number` is that of the ligand orientations the restraint
   excludes; ask when it is not obvious.
 - A charged ligand needs `--correction NAME VALUE ERROR` (kJ/mol, signed) from an
   external finite-size calculation.
 - `Distance between pull groups ... is larger than 0.49 times the box size` in the
-  restraint leg means the ligand left the site once it was released. It does not
-  bind in this model, or the pose is wrong; a larger box does not help.
+  restraint leg: find out which atoms the two groups are. Protein and ligand: the
+  ligand left the site once it was released, so look at the pose and at whether
+  it binds in this model. Two anchors of the protein: choose closer ones.
 - Compare each leg between repeats, not only the total. A large error in the
   van der Waals leg of the complex usually means water or a side chain has not
   filled the site.

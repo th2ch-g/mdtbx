@@ -1,6 +1,7 @@
 """Recover known profiles from synthetic umbrella samples."""
 
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -81,3 +82,74 @@ def test_pullx_column_is_chosen_by_legend(tmp_path):
     assert pmf.read_pullx(path, 2, 5).tolist() == [-t for t in range(5, 20)]
     with pytest.raises(ValueError, match="no column"):
         pmf.read_pullx(path, 3, 0)
+
+
+def test_pullx_without_legends_is_read_only_when_unambiguous(tmp_path):
+    path = tmp_path / "pullx.xvg"
+    path.write_text("".join(f"{t} {t + 1}\n" for t in range(20)))
+    assert pmf.read_pullx(path, 1, 0)[0] == 1
+    path.write_text("".join(f"{t} {t + 1} {t + 2}\n" for t in range(20)))
+    for coordinate in (1, 2):
+        with pytest.raises(ValueError, match="no column"):
+            pmf.read_pullx(path, coordinate, 0)
+
+
+COORDINATE = """
+   pull-coord {number}:
+   type                           = umbrella
+   geometry                       = distance
+   dim (3):
+      dim[0]={x}
+      dim[1]=1
+      dim[2]=1
+   start                          = false
+   init                           = {init}
+   rate                           = 0
+   k                              = 1000
+   kB                             = 1000"""
+
+
+@pytest.mark.parametrize(
+    "second, x, options, message",
+    [
+        ((1.0, 1.0), 1, [], None),
+        ((1.0, 1.1), 1, [], "differ in other_coordinates"),
+        ((1.0, 1.0), 0, ["--jacobian"], "three dimensions"),
+    ],
+    ids=["same bias", "other centre moves", "not three-dimensional"],
+)
+def test_other_coordinates_and_dimensions(
+    tmp_path, monkeypatch, capsys, second, x, options, message
+):
+    rng = np.random.default_rng(4)
+    dumps, tprs, pullx = {}, [], []
+    for number, other in enumerate(second):
+        center = 1.0 + 0.05 * number
+        dumps[f"{number}.tpr"] = (
+            "\n   ref-t:  300\n"
+            + COORDINATE.format(number=0, init=center, x=x)
+            + COORDINATE.format(number=1, init=other, x=1)
+            + "\n   disre = No\n"
+        )
+        values = rng.normal(center, np.sqrt(KT / 1000), 500)
+        path = tmp_path / f"{number}.xvg"
+        path.write_text(
+            '@ s0 legend "1"\n@ s1 legend "2"\n'
+            + "".join(f"{time} {value} 1\n" for time, value in enumerate(values))
+        )
+        tprs.append(f"{number}.tpr")
+        pullx.append(str(path))
+    monkeypatch.setattr(
+        pmf.subprocess,
+        "run",
+        lambda command, **_kwargs: SimpleNamespace(stdout=dumps[command[-1]]),
+    )
+    arguments = ["--tpr", *tprs, "--pullx", *pullx, "-b", "0", "--bins", "10"]
+    arguments += ["-o", str(tmp_path / "pmf.csv"), *options]
+    if message is None:
+        assert pmf.main(arguments) == 0
+        assert '"2":' in capsys.readouterr().out
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            pmf.main(arguments)
+        assert message in f"{stopped.value}{capsys.readouterr().err}"

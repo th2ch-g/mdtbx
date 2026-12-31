@@ -374,9 +374,14 @@ def perturbed_constraints(dump):
 
 
 def unify_constraint_lengths(topology_text, constraints):
-    """Give the listed bonds the state-A length in state B."""
+    """Give the listed bonds the state-A length in state B.
+
+    GROMACS turns only bonds of function 1 and 2 into constraints here; both
+    have two parameters per state.
+    """
     lines = topology_text.splitlines(keepends=True)
-    remaining = {(name, frozenset(pair)) for name, *pair in constraints}
+    wanted = {(name, frozenset(pair)) for name, *pair in constraints}
+    found = set()
     section = molecule = None
     for number, line in enumerate(lines):
         fields = _line_fields(line)
@@ -389,13 +394,15 @@ def unify_constraint_lengths(topology_text, constraints):
         elif section in {"bonds", "constraints"}:
             key = (molecule, frozenset(int(atom) for atom in fields[:2]))
             b_length = 5 if section == "bonds" else 4
-            if key in remaining and len(fields) > b_length:
+            if key in wanted and fields[2] in {"1", "2"} and len(fields) > b_length:
                 fields[b_length] = fields[3]
                 lines[number] = _replace_fields(line, fields)
-                remaining.discard(key)
-    if remaining:
+                found.add(key)
+    if missing := wanted - found:
+        listed = ", ".join(f"{name} {sorted(pair)}" for name, pair in missing)
         raise ValueError(
-            f"Constraint parameters not found in the topology: {remaining}"
+            f"No explicit parameters of both states for these bonds: {listed}. "
+            "Write them on the [ bonds ] or [ constraints ] line"
         )
     return "".join(lines)
 

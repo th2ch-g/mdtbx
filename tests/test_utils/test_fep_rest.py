@@ -7,6 +7,7 @@ from mdtbx.utils.fep_rest import (
     prepare_plumed_dual_state,
     restore_plumed_dual_state,
     underline_global_atoms,
+    unify_constraint_lengths,
     unify_fep_rest_charges,
 )
 
@@ -173,3 +174,15 @@ def test_prepare_rejects_terms_that_lose_the_b_state(section, message):
 
     with pytest.raises(ValueError, match=message):
         prepare_plumed_dual_state(text)
+
+
+def test_only_bonds_that_become_constraints_get_the_state_a_length():
+    text = (
+        "[ moleculetype ]\nLIG 3\n[ bonds ]\n"
+        "1 2 6 0.20 100 0.30 100\n1 2 1 0.10 200 0.11 200\n"
+    )
+    lines = unify_constraint_lengths(text, {("LIG", 1, 2): (0.10, 0.11)}).splitlines()
+    assert lines[3].split() == "1 2 6 0.20 100 0.30 100".split()
+    assert lines[4].split() == "1 2 1 0.10 200 0.10 200".split()
+    with pytest.raises(ValueError, match="No explicit parameters"):
+        unify_constraint_lengths(text.replace("0.11 200", ""), {("LIG", 1, 2): None})

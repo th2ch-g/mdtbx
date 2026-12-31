@@ -42,11 +42,38 @@ def _number(text):
     return int(value) if re.fullmatch(r"[+-]?\d+", text) else value
 
 
+BLOCK_FIELDS = {
+    *("type", "potential-provider", "geometry", "expression", "dx", "start"),
+    *("init", "rate", "k", "kB", "pbcatom", "coord-provider", "coord-index", "end"),
+    *("period", "force-constant", "diffusion", "cover-diameter"),
+}
+
+
 def read_run_parameters(dump):
     """Return the parameters stored in the TPR, keyed by their mdp names."""
     parameters = {}
     header = dump.partition("\nheader:")[0]
+    section = ""
     for line in header.splitlines():
+        # Repeated blocks get the names of their mdp options.
+        if match := re.match(r"\s+pull-(group|coord) (\d+):", line):
+            number = int(match[2]) + (match[1] == "coord")
+            section = f"pull-{match[1]}{number}-"
+            continue
+        if match := re.match(r"\s+(awh\d+-dim\d+):", line):
+            section = f"{match[1]}-"
+            continue
+        if section:
+            if match := re.match(r"\s+(\w+)\[([\d,.]+)\]\s*=\s*(.*)$", line):
+                parameters[f"{section}{match[1]}[{match[2]}]"] = _number(match[3])
+                continue
+            if re.match(r"\s+(?:\w+ \(\d+\):|\w+: not available)$", line):
+                continue
+            match = re.match(r"\s+([\w-]+)\s+= (.*)$", line)
+            if match and match[1] in BLOCK_FIELDS:
+                parameters[section + match[1]] = _number(match[2].strip())
+                continue
+            section = ""
         if match := re.match(r"\s+([\w-]+)\[\s*\d+\]=\{(.*)\}", line):
             row = [_number(item) for item in match[2].split(",")]
             parameters.setdefault(match[1], []).append(row)

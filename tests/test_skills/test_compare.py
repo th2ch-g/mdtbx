@@ -52,6 +52,57 @@ def test_only_expected_differences_pass(dump, cutoff, state, expect, code):
     assert compare.main(arguments) == code
 
 
+PULL = """\
+   pull-group 1:
+     atom (1):
+        atom[0]=4
+     weight: not available
+     pbcatom                        = -1
+   pull-ncoords                   = 2
+   pull-coord 0:
+   type                           = umbrella
+   dim (3):
+      dim[0]=1
+   init                           = {init}
+   k                              = {k}
+   kB                             = {k}
+   pull-coord 1:
+   type                           = umbrella
+   init                           = {other}
+   k                              = 500
+   kB                             = 500
+   disre                          = No
+grpopts:
+"""
+
+
+@pytest.mark.parametrize(
+    "init, k, other, code",
+    [(1.1, 1000, 1, 0), (1.1, 3000, 1, 1), (1.1, 1000, 1.1, 1), (1.0, 1000, 1, 1)],
+    ids=["window", "force constant", "other coordinate", "same window twice"],
+)
+def test_every_pull_coordinate_is_compared(dump, init, k, other, code):
+    base = DUMP.format(seed=1, cutoff=0.9, state=0)
+    values = [(1.0, 1000, 1), (1.2, 1000, 1), (init, k, other)]
+    for number, (first, constant, second) in enumerate(values):
+        pull = PULL.format(init=first, k=constant, other=second)
+        dump[f"{number}.tpr"] = base.replace("grpopts:\n", pull)
+    arguments = [*dump, "--expect", "pull-coord1-init"]
+    assert compare.main(arguments) == code
+    found = compare.read_run_parameters(dump["2.tpr"])
+    assert (found["pull-coord1-k"], found["pull-coord2-init"]) == (k, other)
+    assert (found["pull-group1-atom[0]"], found["disre"]) == (4, "No")
+
+
+@pytest.mark.parametrize("tolerance, code", [(0.005, 0), (-1, 1)])
+def test_a_chosen_pair_list_radius_is_compared(dump, tolerance, code):
+    base = DUMP.format(seed=1, cutoff=0.9, state=0)
+    for radius in (1.0, 1.2):
+        extra = f"   verlet-buffer-tolerance = {tolerance}\n   rlist = {radius}\n"
+        dump[f"{radius}.tpr"] = base.replace("grpopts:", extra + "grpopts:")
+    assert compare.main([*dump]) == code
+
+
 def test_ensemble_temperature_follows_the_reference(dump):
     for name, value in {"a.tpr": 310, "b.tpr": 320}.items():
         text = DUMP.format(seed=1, cutoff=0.9, state=0).replace("310", str(value))

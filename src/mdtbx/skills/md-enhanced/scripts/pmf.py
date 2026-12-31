@@ -28,7 +28,11 @@ def read_window(dump, coordinate):
     number = str(coordinate - 1)
     if number not in sections[1::2]:
         raise ValueError(f"No pull coordinate {coordinate}")
-    body = sections[2 * sections[1::2].index(number) + 2]
+    bodies = {
+        int(index) + 1: re.split(r"\n\s+kB\s+=\s+\S+", text)[0]
+        for index, text in zip(sections[1::2], sections[2::2])
+    }
+    body = bodies.pop(coordinate)
 
     def field(name):
         return re.search(rf"\n\s+{name}\s+=\s+(\S+)", body)[1]
@@ -37,13 +41,15 @@ def read_window(dump, coordinate):
         raise ValueError(f"The coordinate is '{field('type')}', not an umbrella")
     if float(field("rate")) != 0:
         raise ValueError("The centre moves; this is a pulling run, not a window")
-    if field("start") in {"true", "yes"} and not float(field("init")):
-        raise ValueError("The centre is the starting value; set it with init")
     return {
         "center": float(field("init")),
         "k": float(field("k")),
         "temperature": float(temperatures.pop()),
         "geometry": field("geometry"),
+        "dim": re.findall(r"dim\[\d\]=(\d)", body),
+        "other_coordinates": {
+            number: " ".join(text.split()) for number, text in bodies.items()
+        },
     }
 
 
@@ -57,7 +63,9 @@ def read_pullx(path, coordinate, begin):
                 legends[match[2]] = int(match[1]) + 1
             elif line.strip() and line[0] not in "#@":
                 rows.append(line.split())
-    column = legends.get(str(coordinate), 1 if not legends else None)
+    column = legends.get(str(coordinate))
+    if not legends and coordinate == 1 and rows and len(rows[0]) == 2:
+        column = 1
     if column is None:
         raise ValueError(f"{path} has no column for coordinate {coordinate}")
     # An interrupted run can end in the middle of a line.
@@ -130,12 +138,24 @@ def main(argv=None):
         ).stdout
         windows.append(read_window(dump, args.coordinate))
         samples.append(read_pullx(pullx, args.coordinate, args.begin))
-    for name in ("temperature", "geometry"):
-        if len({window[name] for window in windows}) != 1:
+    # Equal biases on other coordinates cancel between the windows.
+    for name in ("temperature", "geometry", "dim", "other_coordinates"):
+        if any(window[name] != windows[0][name] for window in windows):
             sys.exit(f"The windows differ in {name}")
+    others = {
+        number: text
+        for number, text in windows[0]["other_coordinates"].items()
+        if "type = external-potential" not in text
+    }
+    if any(float(re.search(r"rate = (\S+)", text)[1]) for text in others.values()):
+        sys.exit("Another pull coordinate moves; this is not an equilibrium window")
+    for window in windows:
+        del window["other_coordinates"]
     geometry = windows[0]["geometry"]
     if args.jacobian and geometry != "distance":
         parser.error("--jacobian applies to a distance")
+    if args.jacobian and windows[0]["dim"] != ["1", "1", "1"]:
+        parser.error("--jacobian needs a distance in three dimensions (dim = Y Y Y)")
     order = np.argsort([window["center"] for window in windows])
     windows = [windows[index] for index in order]
     samples = [samples[index] for index in order]
@@ -153,6 +173,9 @@ def main(argv=None):
         jacobian=args.jacobian,
     )
     neighbours = np.diag(overlap, 1)
+    centres = [window["center"] for window in windows]
+    if periodic and centres[0] + 360 - centres[-1] <= 1.5 * np.diff(centres).max():
+        neighbours = np.append(neighbours, overlap[-1, 0])
     unit = "nm" if geometry == "distance" else "degree"
     with open(args.output, "w", newline="") as handle:
         writer = csv.writer(handle)
@@ -163,6 +186,7 @@ def main(argv=None):
             {
                 "output": args.output,
                 "windows": windows,
+                "other_biased_coordinates": others,
                 "independent_samples": counts.tolist(),
                 "neighbour_overlap": [round(float(value), 4) for value in neighbours],
                 "zero": "lowest bin",

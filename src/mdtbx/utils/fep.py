@@ -44,7 +44,8 @@ FEP_MDP_KEYS = {
 
 
 def _normalize_mdp_key(key):
-    return key.strip().lower().replace("_", "-")
+    # GROMACS ignores case, hyphens, and underscores in names.
+    return key.strip().lower().replace("_", "").replace("-", "")
 
 
 def render_fep_mdp(base_text, settings, *, remove_prefixes=()):
@@ -67,10 +68,7 @@ def render_fep_mdp(base_text, settings, *, remove_prefixes=()):
             continue
 
         normalized_key = _normalize_mdp_key(key)
-        remove_by_prefix = any(
-            normalized_key == prefix or normalized_key.startswith(f"{prefix}-")
-            for prefix in normalized_prefixes
-        )
+        remove_by_prefix = normalized_key.startswith(tuple(normalized_prefixes))
         if normalized_key not in controlled_keys and not remove_by_prefix:
             lines.append(line)
             continue
@@ -96,11 +94,15 @@ def resolve_temperature(texts, requested=None):
     """Return the single temperature of MDP texts, or the requested one."""
     found = set()
     for text in texts:
+        values = []
         for line in text.splitlines():
             key, separator, value = line.partition(";")[0].partition("=")
-            if separator and _normalize_mdp_key(key) == "ref-t":
-                found.update(float(item) for item in value.split())
-    listed = ", ".join(f"{value:g}" for value in sorted(found)) or "none"
+            if separator and _normalize_mdp_key(key) == "reft":
+                values += [float(item) for item in value.split()]
+        if not values:
+            raise ValueError("An MDP file has no ref_t; set it there")
+        found.update(values)
+    listed = ", ".join(f"{value:g}" for value in sorted(found))
     if requested is None:
         if len(found) != 1:
             raise ValueError(
@@ -127,11 +129,11 @@ def temperature_mdp_overrides(base_text, temperature):
         if not separator:
             continue
         normalized_key = _normalize_mdp_key(key)
-        if normalized_key == "ref-t":
+        if normalized_key == "reft":
             count = len(value.split())
             if count:
                 overrides["ref-t"] = " ".join(f"{temperature:g}" for _ in range(count))
-        elif normalized_key == "gen-temp":
+        elif normalized_key == "gentemp":
             overrides["gen-temp"] = f"{temperature:g}"
     return overrides
 
@@ -139,28 +141,27 @@ def temperature_mdp_overrides(base_text, temperature):
 def uses_lj_pme(mdp_text):
     for line in mdp_text.splitlines():
         key, _, value = line.partition(";")[0].partition("=")
-        if _normalize_mdp_key(key) == "vdwtype":
-            return value.strip().lower() == "pme"
+        if _normalize_mdp_key(key) == "vdwtype" and value.strip().lower() == "pme":
+            return True
     return False
 
 
 def require_correct_lj_pme(gmx, mdp_texts):
     """Refuse GROMACS releases whose LJ-PME energies are wrong with free energy.
 
-    For the same frame, 2022.5, 2023.3, and 2024.5 agree with a cut-off plus
-    dispersion correction, while every release tested from 2025.1 to 2026.3
-    differs by 47 kJ/mol or diverges.
+    GROMACS issue 5716: present in 2025.0 to 2026.4, fixed in 2025.6 and 2026.5.
     """
     if not any(uses_lj_pme(text) for text in mdp_texts):
         return
     output = run_cmd([gmx, "--version"], stdout=subprocess.PIPE, text=True).stdout
-    match = re.search(r"GROMACS version:\s*(\d+)(\S*)", output)
+    match = re.search(r"GROMACS version:\s*((\d+)(?:\.(\d+))?\S*)", output)
     if match is None:
         raise ValueError(f"Could not read the GROMACS version of {gmx}")
-    if int(match[1]) >= 2025:
+    if int(match[3] or 0) < {2025: 6, 2026: 5}.get(int(match[2]), 0):
         raise ValueError(
-            f"GROMACS {match[1]}{match[2]} calculates wrong free energies with LJ-PME. "
-            "Use GROMACS 2024 or earlier, or a cut-off with DispCorr = EnerPres "
+            f"GROMACS {match[1]} calculates wrong free energies with LJ-PME "
+            "(GROMACS issue 5716). Use 2023, 2024, 2025.6, 2026.5, or later, or a "
+            "cut-off with DispCorr = EnerPres "
             "(setup_abfe --dispersion correction)"
         )
 

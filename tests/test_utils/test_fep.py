@@ -154,8 +154,10 @@ def test_temperature_comes_from_the_mdp_unless_requested(caplog):
     assert resolve_temperature([text], 310.0) == 310.0
     with pytest.raises(ValueError, match="300, 310"):
         resolve_temperature([text, "ref-t = 300\n"])
-    with pytest.raises(ValueError, match="none"):
-        resolve_temperature(["integrator = sd\n"])
+    with pytest.raises(ValueError, match="no ref_t"):
+        resolve_temperature([text, "integrator = sd\n"], 310.0)
+    with pytest.raises(ValueError, match="300, 310"):
+        resolve_temperature([text, "reft = 300\n"])
     assert resolve_temperature([text], 300.0) == 300.0
 
 
@@ -167,6 +169,12 @@ def test_temperature_comes_from_the_mdp_unless_requested(caplog):
         ("2025.1", "Cut-off", True),
         ("2025.1", "PME", False),
         ("2026.3-conda_forge", "pme ; long range", False),
+        ("2025.0", "PME", False),
+        ("2025", "PME", False),
+        ("2025.6", "PME", True),
+        ("2026.4", "PME", False),
+        ("2026.5", "PME", True),
+        ("2027.0", "PME", True),
     ],
 )
 def test_releases_with_wrong_lj_pme_energies_are_refused(
@@ -179,7 +187,7 @@ def test_releases_with_wrong_lj_pme_energies_are_refused(
             stdout=f"GROMACS version:     {version}\nPrecision: mixed\n"
         ),
     )
-    mdp = f"integrator = md\nvdwtype = {vdwtype}\n"
+    mdp = f"integrator = md\nvdw-type = {vdwtype}\n"
     if accepted:
         fep.require_correct_lj_pme("gmx", [mdp])
     else:

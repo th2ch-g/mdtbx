@@ -30,7 +30,7 @@ def _args(tmp_path, **overrides):
     mdp = tmp_path / "base.mdp"
     topology = tmp_path / "dual.top"
     structure = tmp_path / "system.pdb"
-    mdp.write_text("integrator = md\nnsteps = 10\n")
+    mdp.write_text("integrator = md\nref_t = 310\nnsteps = 10\n")
     topology.write_text(DUAL_TOPOLOGY)
     structure.write_text(
         "ATOM      1  C1  LIG A   1       0.000   0.000   0.000"

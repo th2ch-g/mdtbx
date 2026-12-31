@@ -71,11 +71,13 @@ def bayesian_msm(labels, lag, samples=100):
 - Uncertainty: the standard deviation over posterior samples. Do not divide it by
   the square root of the number of samples; that number is yours to choose.
 - Rates from mean first passage times: k_off = 1/MFPT(bound→unbound),
-  k_on = 1/(MFPT(unbound→bound) · C), with C the ligand concentration in the box.
+  k_on = 1/(MFPT(unbound→bound) · C), with C = 1 / (N_A V_u) and the V_u below.
   MFPTs from deeptime are in frames when the lag is in frames.
 - Standard binding free energy: ΔG° = −RT ln(π_b / π_u) − RT ln(V_u / 1661 Å³), where
   V_u is the volume the ligand explores in the unbound definition. State both
   distance definitions.
-- It must agree with −RT ln(k_on / k_off · 1 M) within the error.
+- −RT ln(k_on / k_off · 1 M) equals ΔG° only for two states. States that are
+  neither bound nor unbound change the passage times but not π_b / π_u, so report
+  their population with any difference, and do not treat it as an error by itself.
 
 Then `md-cite`.
