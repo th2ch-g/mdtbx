@@ -4,7 +4,7 @@ from pymol import cmd, editor
 
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
-from .pdb_caps import repair_caps
+from .pdb_caps import attach_cap, repair_caps, terminal_atom
 
 LOGGER = generate_logger(__name__)
 
@@ -33,15 +33,8 @@ def add_subcmd(subparsers):
 def run(args):
     with pymol_session(cmd, args.structure):
         for chain in cmd.get_chains("target and polymer.protein"):
-            residues = "polymer.protein"
-            if chain:
-                residues += f" and chain {chain}"
-            selection = f"first (target and {residues} and name N)"
-            if cmd.count_atoms(selection) != 1:
-                raise ValueError(f"No N-terminal nitrogen in chain '{chain}'")
-            # A protonated terminus has no free valence; tleap rebuilds the amide H.
-            cmd.remove(f"hydro and (neighbor ({selection}))")
-            editor.attach_amino_acid(selection, "ace")
+            atom = terminal_atom(cmd, chain, "N", "C", min)
+            attach_cap(cmd, editor, atom, "ace")
             LOGGER.info(f"ACE added to chain '{chain}'")
         cmd.set("retain_order", 0)
         cmd.sort()

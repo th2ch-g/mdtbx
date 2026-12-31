@@ -39,12 +39,13 @@ cmd.save("in.pdb", "target")
         ("addace", "in.pdb", "ace"),
         ("addnme", "ace.pdb", "capped"),
     ):
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-m", "mdtbx", command, "-s", source, "-o", prefix],
             cwd=tmp_path,
-            check=True,
             capture_output=True,
+            text=True,
         )
+        assert result.returncode == 0, result.stderr
     names = {
         (line[17:20], line[12:16].strip())
         for line in (tmp_path / "capped.pdb").read_text().splitlines()

@@ -4,7 +4,7 @@ from pymol import cmd, editor
 
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
-from .pdb_caps import repair_caps
+from .pdb_caps import attach_cap, repair_caps, terminal_atom
 
 LOGGER = generate_logger(__name__)
 
@@ -37,15 +37,8 @@ def run(args):
         cmd.remove("oxts")
         LOGGER.info("OXTs removed")
         for chain in cmd.get_chains("target and polymer.protein"):
-            residues = "polymer.protein"
-            if chain:
-                residues += f" and chain {chain}"
-            selection = f"last (target and {residues} and name C)"
-            if cmd.count_atoms(selection) != 1:
-                raise ValueError(f"No C-terminal carbon in chain '{chain}'")
-            # Builders may leave a hydrogen where the cap has to bond.
-            cmd.remove(f"hydro and (neighbor ({selection}))")
-            editor.attach_amino_acid(selection, "nme")
+            atom = terminal_atom(cmd, chain, "C", "N", max)
+            attach_cap(cmd, editor, atom, "nme")
             LOGGER.info(f"NME added to chain '{chain}'")
         cmd.set("retain_order", 0)
         cmd.sort()
