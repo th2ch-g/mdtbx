@@ -5,7 +5,7 @@ import sys
 from ..config import SYSTEM_NAME
 from ..logger import generate_logger
 from ..utils.tleap import run_tleap
-from .calc_ion_conc import calc_ion_conc_from_volume
+from ..utils.ions import calc_ion_conc_from_volume
 from .packmol_water import repack_water
 
 LOGGER = generate_logger(__name__)

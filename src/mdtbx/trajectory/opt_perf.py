@@ -10,8 +10,8 @@ from pathlib import Path
 import optuna
 
 from ..logger import generate_logger
+from ..utils.gmx_log import parse_log_file
 from ..utils.proc import run_cmd
-from .print_perf import parse_log_file
 
 LOGGER = generate_logger(__name__)
 

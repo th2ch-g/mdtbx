@@ -1,13 +1,8 @@
-"""
-trajectory/print_perf unit tests
-
-Tests the pure log parsing logic of parse_log_file(). It depends on no
-external tool and not on gmx.
-"""
+"""Tests for GROMACS log parsing."""
 
 import pytest
 
-from mdtbx.trajectory.print_perf import parse_log_file
+from mdtbx.utils.gmx_log import parse_log_file
 
 # A minimal sample of a GROMACS log
 _SAMPLE_LOG = """\

@@ -2,7 +2,7 @@ import argparse
 
 import pytest
 
-from mdtbx.build import build_solution, build_vacuum
+from mdtbx.build import build_solution
 
 
 def _parse_args(add_subcmd, argv):
@@ -128,26 +128,6 @@ def test_build_solution_rejects_invalid_numeric_inputs(tmp_path, extra_args, mes
 
     with pytest.raises(ValueError, match=message):
         build_solution.run(args)
-
-
-def test_build_vacuum_creates_outdir(tmp_path, sample_pdb_path, monkeypatch):
-    calls, fake = _fake_tleap_factory()
-
-    outdir = tmp_path / "build_vacuum" / "output"
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(build_vacuum, "run_tleap", fake)
-
-    args = _parse_args(
-        build_vacuum.add_subcmd,
-        ["build_vacuum", "-i", str(sample_pdb_path), "-o", str(outdir)],
-    )
-
-    build_vacuum.run(args)
-
-    assert outdir.exists()
-    assert "input_text" in calls
-    assert calls["cwd"] == outdir
-    assert "source leaprc.gaff2" in calls["input_text"]
 
 
 def test_center_pdb_in_box_moves_bounding_box_to_center(tmp_path):

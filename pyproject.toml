@@ -17,7 +17,6 @@ include = ["mdtbx*"]
 [tool.setuptools.package-data]
 "mdtbx" = ["MDTBX_SKILL.md"]
 "mdtbx.utils" = ["template_tleap.in"]
-"mdtbx.build" = ["dummy.mdp"]
 
 [project.scripts]
 mdtbx = "mdtbx.__main__:main"

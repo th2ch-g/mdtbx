@@ -11,6 +11,16 @@ import sys
 import pytest
 
 
+def _registered_commands():
+    from argparse import _SubParsersAction
+
+    from mdtbx.cli import create_parser
+
+    parser = create_parser()
+    action = next(a for a in parser._actions if isinstance(a, _SubParsersAction))
+    return sorted(action.choices)
+
+
 def test_cli_importable():
     """The cli module imports without error"""
     from mdtbx.cli import cli, create_parser
@@ -21,7 +31,7 @@ def test_cli_importable():
 
 def test_mdtraj_pkg_resources_warning_is_hidden():
     result = subprocess.run(
-        [sys.executable, "-m", "mdtbx", "fit", "--help"],
+        [sys.executable, "-m", "mdtbx", "pca", "--help"],
         check=True,
         capture_output=True,
         text=True,
@@ -46,71 +56,7 @@ def test_all_subcommands_registered():
     assert exc_info.value.code == 0
 
 
-@pytest.mark.parametrize(
-    "subcmd",
-    [
-        "addace",
-        "addh",
-        "mutate",
-        "fill_chainname",
-        "addnme",
-        "add_ndx",
-        "mv_crds_mol2",
-        "gen_am1bcc",
-        "gen_resp",
-        "gen_modres_am1bcc",
-        "gen_modres_resp",
-        "gen_posres",
-        "gen_distres",
-        "modeling_cf",
-        "find_bond",
-        "mod_mdp",
-        "convert",
-        "calc_ion_conc",
-        "centering_gro",
-        "amb2gro",
-        "trjcat",
-        "fit",
-        "pacs_trjcat",
-        "rmfile",
-        "extract_ave_str",
-        "extract_str",
-        "show_mdtraj",
-        "show_npy",
-        "print_perf",
-        "opt_perf",
-        "shell_hook",
-        "skill",
-        "partial_tempering",
-        "gen_temperatures",
-        "cmd",
-        "build_solution",
-        "build_vacuum",
-        "place_solvent",
-        "setup_fep",
-        "setup_fep_rest",
-        "setup_abfe",
-        "run_fep",
-        "run_abfe",
-        "analyze_fep",
-        "optimize_fep_schedule",
-        "analyze_fep_rest",
-        "analyze_abfe",
-        "contactmap",
-        "comdist",
-        "comvec",
-        "mindist",
-        "rmsd",
-        "rmsf",
-        "xyz",
-        "pca",
-        "densmap",
-        "distmap",
-        "tica",
-        "cluster",
-        "msm",
-    ],
-)
+@pytest.mark.parametrize("subcmd", _registered_commands())
 def test_subcommand_help(subcmd):
     """--help of each subcommand exits successfully"""
     import sys
