@@ -33,10 +33,14 @@ def add_subcmd(subparsers):
 def run(args):
     with pymol_session(cmd, args.structure):
         for chain in cmd.get_chains("target and polymer.protein"):
+            residues = "polymer.protein"
             if chain:
-                selection = f"first (chain {chain}) and name N"
-            else:
-                selection = "first polymer.protein and name N"
+                residues += f" and chain {chain}"
+            selection = f"first (target and {residues} and name N)"
+            if cmd.count_atoms(selection) != 1:
+                raise ValueError(f"No N-terminal nitrogen in chain '{chain}'")
+            # A protonated terminus has no free valence; tleap rebuilds the amide H.
+            cmd.remove(f"hydro and (neighbor ({selection}))")
             editor.attach_amino_acid(selection, "ace")
             LOGGER.info(f"ACE added to chain '{chain}'")
         cmd.set("retain_order", 0)

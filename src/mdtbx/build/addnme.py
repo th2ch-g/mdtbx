@@ -37,10 +37,12 @@ def run(args):
         cmd.remove("oxts")
         LOGGER.info("OXTs removed")
         for chain in cmd.get_chains("target and polymer.protein"):
+            residues = "polymer.protein"
             if chain:
-                selection = f"last (chain {chain}) and name C"
-            else:
-                selection = "last polymer.protein and name C"
+                residues += f" and chain {chain}"
+            selection = f"last (target and {residues} and name C)"
+            if cmd.count_atoms(selection) != 1:
+                raise ValueError(f"No C-terminal carbon in chain '{chain}'")
             editor.attach_amino_acid(selection, "nme")
             LOGGER.info(f"NME added to chain '{chain}'")
         cmd.set("retain_order", 0)
