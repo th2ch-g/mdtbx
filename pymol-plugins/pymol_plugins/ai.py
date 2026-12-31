@@ -999,10 +999,3 @@ def ai_clear() -> None:
         removed = len(AI_HISTORY)
         AI_HISTORY.clear()
     print(f" [ai] Cleared {removed} conversation turn(s).")
-
-
-cmd.extend("claude", claude_cmd)
-cmd.extend("codex", codex_cmd)
-cmd.extend("ai_status", ai_status)
-cmd.extend("ai_history", ai_history)
-cmd.extend("ai_clear", ai_clear)

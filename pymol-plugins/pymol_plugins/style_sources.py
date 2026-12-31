@@ -1,6 +1,7 @@
 """Exclude managed molecular copies from renderer source readers."""
 
 from functools import wraps
+from importlib import import_module
 
 
 def _source_selection(cmd, selection):
@@ -42,14 +43,24 @@ def _filter_reader(reader, *, method=False):
     return filtered
 
 
-def install():
-    """Adapt the pinned source readers, including GUI and refresh entry points."""
-    from blender_style_in_pymol.controller import Manager
-    from chimerax_style_in_pymol import controller as chimerax
-    from cuemol_style_in_pymol import source as cuemol
-    from molstar_style_in_pymol import source as molstar
+_READERS = (
+    ("blender_style_in_pymol.controller", "Manager", "_source"),
+    ("chimerax_style_in_pymol.controller", None, "source_selection"),
+    ("cuemol_style_in_pymol.source", None, "read"),
+    ("molstar_style_in_pymol.source", None, "read"),
+)
 
-    Manager._source = _filter_reader(Manager._source, method=True)
-    chimerax.source_selection = _filter_reader(chimerax.source_selection)
-    cuemol.read = _filter_reader(cuemol.read)
-    molstar.read = _filter_reader(molstar.read)
+
+def install():
+    """Adapt the installed source readers, including GUI and refresh entry points."""
+    for module_name, class_name, reader_name in _READERS:
+        try:
+            owner = import_module(module_name)
+        except ModuleNotFoundError:
+            continue
+        if class_name is not None:
+            owner = getattr(owner, class_name)
+        reader = _filter_reader(
+            getattr(owner, reader_name), method=class_name is not None
+        )
+        setattr(owner, reader_name, reader)

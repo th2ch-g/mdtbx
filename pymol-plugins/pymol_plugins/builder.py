@@ -9,8 +9,6 @@ def addace(selection: str | None = None):
     cmd.rebuild()
 
 
-cmd.extend("addace", addace)
-
 """
 when saving the pdb file, run the following command
 sed -i -e 's/1HH3 ACE/ H1  ACE/g' b.pdb
@@ -27,8 +25,6 @@ def addnme(selection: str | None = None):
     editor.attach_amino_acid(f"last (polymer.protein {selection}) and name C", "nme")
     print("NME added")
 
-
-cmd.extend("addnme", addnme)
 
 """
 when saving the pdb file, run the following command
@@ -51,6 +47,3 @@ def rename_atomname_renumber(selection: str):
         print(f"{atom.name} renamed to {element}{element_dict[element]}")
     cmd.rebuild()
     print(f"Final counts: {dict(element_dict)}")
-
-
-cmd.extend("rename_atomname_renumber", rename_atomname_renumber)

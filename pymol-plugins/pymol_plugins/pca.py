@@ -113,6 +113,3 @@ def show_pca_mode_from_npz(
         f"{residue_ids[first_atom_index]}:{atom_names[first_atom_index]}, "
         f"variance={explained_ratio:.2f}%"
     )
-
-
-cmd.extend("show_pca_mode_from_npz", show_pca_mode_from_npz)

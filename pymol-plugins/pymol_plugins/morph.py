@@ -71,9 +71,3 @@ def morph(
         _self.load_coords(coords_i, name, state=i + 1)
 
     print(f' morph: created "{name}" with {steps} states')
-
-
-def __init_plugin__(app=None):
-    from pymol import cmd
-
-    cmd.extend("morph", morph)

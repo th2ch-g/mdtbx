@@ -12,15 +12,9 @@ def select_protein(model=None):
     _select("prot", common, model)
 
 
-cmd.extend("select_protein", select_protein)
-
-
 def select_water(model=None):
     common = "(resn TIP3P or resn HOH or resn OPC or resn TIP3 or resn WAT or resn TP3)"
     _select("water", common, model)
-
-
-cmd.extend("select_water", select_water)
 
 
 def select_ion(model=None):
@@ -28,23 +22,14 @@ def select_ion(model=None):
     _select("ion", common, model)
 
 
-cmd.extend("select_ion", select_ion)
-
-
 def select_lipid(model=None):
     common = "(resn PC or resn PA or resn OL or resn CHL)"
     _select("lipid", common, model)
 
 
-cmd.extend("select_lipid", select_lipid)
-
-
 def select_nonh(model=None):
     common = "not name H*"
     _select("nonh", common, model)
-
-
-cmd.extend("select_nonh", select_nonh)
 
 
 def select_template():
@@ -57,31 +42,39 @@ def select_template():
     cmd.deselect()
 
 
-cmd.extend("select_template", select_template)
+def _tleap_residue_numbers():
+    """Map (object, atom index) to the sequential residue number tleap assigns."""
+    numbers = {}
+    for name in cmd.get_names("objects"):
+        if cmd.get_type(name) != "object:molecule":
+            continue
+        atoms = []
+        cmd.iterate(
+            f"%{name}",
+            "atoms.append((index, segi, chain, resi))",
+            space={"atoms": atoms},
+        )
+        previous = None
+        number = 0
+        for index, *residue in sorted(atoms):
+            if residue != previous:
+                number += 1
+                previous = residue
+            numbers[name, index] = number
+    return numbers
 
 
 def find_ssbond(target_resname: str = "CYS", target_atomname: str = "SG", cutoff=3.0):
     selection = f"resn {target_resname} and name {target_atomname}"
-    pairs = cmd.find_pairs(selection, selection, cutoff=cutoff)
-    already_set = set()
-    ssbonds = []
-    for idx1, idx2 in pairs:
-        if idx1[1] in already_set or idx2[1] in already_set:
-            continue
-        already_set.add(idx1[1])
-        already_set.add(idx2[1])
-        tmp = []
-        cmd.iterate_state(1, f"index {idx1[1]}", "tmp.append(resi)", space=locals())
-        cmd.iterate_state(1, f"index {idx2[1]}", "tmp.append(resi)", space=locals())
-        ssbonds.append(tmp)
-    ssbond_str_lines = []
-    for res1, res2 in ssbonds:
-        ssbond_str_lines.append(
-            f"bond SYS.{res1}.{target_atomname} SYS.{res2}.{target_atomname}"
-        )
-    ssbond_str = "\n".join(ssbond_str_lines)
+    pairs = cmd.find_pairs(selection, selection, cutoff=float(cutoff))
+    numbers = _tleap_residue_numbers()
+    used = set()
     print("amber ssbond commands:")
-    print(ssbond_str)
-
-
-cmd.extend("find_ssbond", find_ssbond)
+    for first, second in sorted(sorted(pair) for pair in pairs):
+        if first in used or second in used:
+            continue
+        used.update((first, second))
+        print(
+            f"bond SYS.{numbers[first]}.{target_atomname} "
+            f"SYS.{numbers[second]}.{target_atomname}"
+        )

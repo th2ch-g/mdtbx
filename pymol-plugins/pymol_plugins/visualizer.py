@@ -15,14 +15,8 @@ def color_plddt(model=None):
         cmd.color("0xFF7D45", f"{model} and b < 50")
 
 
-cmd.extend("color_plddt", color_plddt)
-
-
 def color_baker():
     cmd.spectrum("count", "lightorange_lightpink_lightblue", "polymer.protein")
-
-
-cmd.extend("color_baker", color_baker)
 
 
 def ray_png(png="out_pymol_ray.png"):
@@ -34,14 +28,8 @@ def ray_png(png="out_pymol_ray.png"):
     cmd.bg_color("black")
 
 
-cmd.extend("ray_png", ray_png)
-
-
 def load_as(pdb_files: str, model_name="target"):
     print(f"loading {pdb_files} as {model_name}")
     for path in Path().glob(pdb_files):
         print(path)
         cmd.load(str(path), model_name)
-
-
-cmd.extend("load_as", load_as)

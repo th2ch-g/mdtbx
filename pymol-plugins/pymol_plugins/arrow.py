@@ -92,6 +92,3 @@ def cgo_arrow(
         name = cmd.get_unused_name("arrow")
 
     cmd.load_cgo(obj, name)
-
-
-cmd.extend("cgo_arrow", cgo_arrow)
