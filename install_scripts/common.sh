@@ -21,7 +21,8 @@ EXTRA_HELP=""
 DEFAULT_VERSION="${VERSION:-}"
 WORK=""
 SOURCE=""
-CREATED_PREFIX=false
+LOCK=""
+EMPTY_PREFIX=false
 STEP=0
 CHECKS=()
 STARTED=$SECONDS
@@ -120,13 +121,18 @@ parse_arguments() {
                 --archive) ARCHIVE="$(realpath "$2")" ;;
                 --jobs) JOBS="$2" ;;
                 --module) MODULES+=("$2") ;;
-                --work-dir) WORK_ROOT="$2" ;;
+                --work-dir) WORK_ROOT="$(directory "$2")" ;;
                 *) fail "Unknown option: $1 (see --help)" ;;
             esac
         fi
         shift "$SHIFT"
     done
     [[ -n "$PREFIX" ]] || fail "--prefix is required (see --help)"
+    case "${EXTRA[*]:-}" in
+        *CMAKE_INSTALL_* | *--install-prefix* | *--prefix* | *--exec-prefix*)
+            fail "Set the install directory with --prefix, not after --"
+            ;;
+    esac
     if $from_commit && { $hash_given || [[ -n "$ARCHIVE" ]]; }; then
         fail "$NAME is built from a commit; --archive and --sha256 do not apply"
     fi
@@ -151,21 +157,46 @@ cleanup() {
     if ((status == 0)); then
         [[ -z "$WORK" ]] || rm -rf -- "$WORK"
     else
-        if $CREATED_PREFIX; then
-            rm -rf -- "$PREFIX"
+        if [[ -n "$LOCK" ]]; then
+            if $EMPTY_PREFIX; then
+                find "${PREFIX:?}" -mindepth 1 -delete
+            else
+                rm -rf -- "${PREFIX:?}"
+            fi
             row "prefix" "incomplete install removed" >&2
         fi
         [[ -z "$WORK" ]] || row "build kept" "$WORK (delete it after reading the logs)" >&2
     fi
+    [[ -z "$LOCK" ]] || rmdir "$LOCK"
     exit "$status"
+}
+
+# Make $PREFIX absolute and claim it, so that only an empty directory that no
+# other installer uses is ever written to or cleaned.
+claim_prefix() {
+    local lock contents
+    if [[ ! -d "$PREFIX" ]]; then
+        [[ ! -e "$PREFIX" && ! -L "$PREFIX" ]] || fail "Not a directory: $PREFIX"
+        mkdir -p "$PREFIX"
+    else
+        EMPTY_PREFIX=true
+    fi
+    PREFIX="$(cd -P "$PREFIX" && pwd -P)" || fail "Cannot enter $PREFIX"
+    contents="$(ls -A "$PREFIX")" || fail "Cannot read $PREFIX"
+    [[ -z "$contents" ]] || fail "Refusing to install over existing files: $PREFIX"
+    lock="$PREFIX.mdtbx-lock"
+    mkdir "$lock" 2> /dev/null ||
+        fail "Another installer uses $PREFIX (if none does, remove $lock)"
+    # Another installer may have finished between the two checks.
+    if [[ -n "$(ls -A "$PREFIX")" ]]; then
+        rmdir "$lock"
+        fail "Refusing to install over existing files: $PREFIX"
+    fi
+    LOCK="$lock"
 }
 
 begin() {
     local module
-    if [[ -e "$PREFIX" ]]; then
-        [[ -d "$PREFIX" && -z "$(ls -A "$PREFIX")" ]] ||
-            fail "Refusing to install over existing files: $PREFIX"
-    fi
     if ((${#MODULES[@]})); then
         type module > /dev/null 2>&1 ||
             fail "The module command is not defined; source its init file first"
@@ -178,9 +209,7 @@ begin() {
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    mkdir -p "$PREFIX"
-    CREATED_PREFIX=true
-    PREFIX="$(cd "$PREFIX" && pwd -P)"
+    claim_prefix
     WORK="$(mktemp -d "$WORK_ROOT/mdtbx-install.XXXXXX")"
     mkdir "$WORK/logs"
     SOURCE="$WORK/source"
@@ -192,6 +221,10 @@ begin() {
     row "modules" "${MODULES[*]:-none}"
     ((${#EXTRA[@]} == 0)) || row "extra" "${EXTRA[*]}"
     printf '\n'
+}
+
+no_extra_options() {
+    ((${#EXTRA[@]} == 0)) || fail "$NAME is not compiled; options after -- do not apply"
 }
 
 directory() {

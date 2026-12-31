@@ -13,7 +13,11 @@ GROMACS options:
 
 gromacs_option() {
     case "$1" in
-        --gpu) GPU="${2:?--gpu needs a value}" ;;
+        --gpu)
+            GPU="${2:?--gpu needs a value}"
+            [[ "$GPU" =~ ^(CUDA|OpenCL|SYCL|HIP|OFF)$ ]] ||
+                fail "--gpu must be CUDA, OpenCL, SYCL, HIP, or OFF"
+            ;;
         --simd) SIMD="${2:?--simd needs a value}" ;;
         --double)
             DOUBLE="ON"
@@ -41,12 +45,12 @@ gromacs_build() {
     [[ -z "$SIMD" ]] || simd_option=("-DGMX_SIMD=$SIMD")
     step "Configure" cmake -S "$SOURCE" -B "$WORK/build" \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
         -DGMX_OPENMP=ON \
         -DGMX_GPU="$GPU" \
         -DGMX_DOUBLE="$DOUBLE" \
         -DGMX_FFT_LIBRARY=fftw3 \
-        "${simd_option[@]}" "$@" "${EXTRA[@]}"
+        "${simd_option[@]}" "$@" "${EXTRA[@]}" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX"
     step "Compile" cmake --build "$WORK/build" --parallel "$JOBS"
     # The tests start more ranks than a job with one task has slots
     # (Open MPI 5 and 4).
@@ -61,12 +65,19 @@ gromacs_build() {
     expect "$report" "GPU support" "$([[ "$GPU" == OFF ]] && echo disabled || echo "$GPU")"
     [[ -z "$SIMD" ]] || expect "$report" "SIMD instructions" "$SIMD"
     expect "$report" "Precision" "$([[ "$DOUBLE" == ON ]] && echo double || echo mixed)"
+    verify_build "$binary" "$report"
     finish "binary: $binary" \
         "$(grep -E '^(GPU support|SIMD instructions|MPI library|Precision|FFT library)' <<< "$report")"
 }
 
+# An installer checks its own features here, from the binary and its report.
+verify_build() {
+    return 0
+}
+
+# A suffix such as -plumed_2.10.0 may follow the requested value.
 expect() {
     local found
     found="$(sed -n "s/^$2:[[:space:]]*//p" <<< "$1" | head -n 1)"
-    [[ "$found" == "$3"* ]] || fail "Built $2 is '$found', requested '$3'"
+    [[ "$found" == "$3" || "$found" == "$3-"* ]] || fail "Built $2 is '$found', requested '$3'"
 }

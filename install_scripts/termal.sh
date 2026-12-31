@@ -7,6 +7,7 @@ SUMMARY="termal binary, a terminal viewer for alignments. Linux x86_64."
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 parse_arguments "$@"
+no_extra_options
 begin
 download "https://github.com/sib-swiss/termal/releases/download/v${VERSION}/termal-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" "$WORK/archive"
 mkdir "$PREFIX/bin"

@@ -103,6 +103,64 @@ def test_failed_build_shows_its_log_and_leaves_no_prefix(
     assert not (tmp_path / "prefix").exists()
 
 
+def test_an_empty_directory_of_the_user_survives_a_failure(
+    tmp_path, broken_source, compilers
+):
+    (tmp_path / "prefix").mkdir()
+    result = run(ROOT / "fftw.sh", *broken_source, **compilers)
+    assert "Configure failed" in result.stderr
+    assert list((tmp_path / "prefix").iterdir()) == []
+    assert not (tmp_path / "prefix.mdtbx-lock").exists()
+
+
+def test_a_prefix_through_a_link_is_the_directory_that_is_checked(
+    tmp_path, broken_source, compilers
+):
+    (tmp_path / "far/inner").mkdir(parents=True)
+    (tmp_path / "far/prod").mkdir()
+    (tmp_path / "far/prod/keep").write_text("mine")
+    (tmp_path / "link").symlink_to(tmp_path / "far/inner")
+    options = ["--prefix", f"{tmp_path}/link/../prod", *broken_source[2:]]
+    result = run(ROOT / "fftw.sh", *options, **compilers)
+    assert "Refusing to install over existing files" in result.stderr
+    assert (tmp_path / "far/prod/keep").read_text() == "mine"
+
+
+def test_a_prefix_in_use_is_refused_and_left_alone(tmp_path, broken_source, compilers):
+    (tmp_path / "prefix").mkdir()
+    (tmp_path / "prefix.mdtbx-lock").mkdir()
+    result = run(ROOT / "fftw.sh", *broken_source, **compilers)
+    assert "Another installer uses" in result.stderr
+    assert (tmp_path / "prefix").is_dir()
+    assert (tmp_path / "prefix.mdtbx-lock").is_dir()
+
+
+def test_a_relative_work_directory_is_used(broken_source, compilers):
+    work = os.path.relpath(compilers["TMPDIR"])
+    options = [*broken_source, "--work-dir", work]
+    result = run(ROOT / "fftw.sh", *options, **compilers)
+    assert "broken configure" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "script, options, message",
+    [
+        ("gmx.sh", ["--", "-DCMAKE_INSTALL_PREFIX=/else"], "Set the install directory"),
+        ("fftw.sh", ["--", "--prefix=/else"], "Set the install directory"),
+        ("gmx.sh", ["--gpu", "cuda"], "--gpu must be"),
+        ("gmx_mpi.sh", ["--gpu", "OFF", "--cufftmp", "."], "needs --gpu CUDA"),
+        ("seqkit.sh", ["--", "--fast"], "do not apply"),
+    ],
+)
+def test_options_that_would_be_ignored_or_unsafe_are_refused(
+    tmp_path, script, options, message
+):
+    result = run(ROOT / script, "--prefix", tmp_path / "prefix", *options)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert not (tmp_path / "prefix").exists()
+
+
 def test_commit_source_refuses_archive_options(tmp_path, broken_source):
     result = run(ROOT / "USalign.sh", *broken_source)
     assert result.returncode != 0

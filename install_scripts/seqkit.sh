@@ -15,6 +15,7 @@ parse_option() {
 }
 
 parse_arguments "$@"
+no_extra_options
 begin
 download "https://github.com/shenwei356/seqkit/releases/download/v${VERSION}/seqkit_${PLATFORM}.tar.gz" "$WORK/archive"
 mkdir "$PREFIX/bin"

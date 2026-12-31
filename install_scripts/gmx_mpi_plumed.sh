@@ -13,6 +13,10 @@ EXTRA_HELP+="
 Put the plumed executable (plumed.sh) on PATH, or load its modulefile with
 --module. The PLUMED release must provide a patch for exactly this version."
 
+verify_build() {
+    reports "-plumed" "$1" mdrun -h
+}
+
 parse_arguments "$@"
 begin
 need mpicc mpic++ plumed

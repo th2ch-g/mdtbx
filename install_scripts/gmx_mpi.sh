@@ -20,7 +20,12 @@ parse_option() {
     fi
 }
 
+verify_build() {
+    [[ -z "$CUFFTMP" ]] || expect "$2" "Multi-GPU FFT" "cuFFTMp"
+}
+
 parse_arguments "$@"
+[[ -z "$CUFFTMP" || "$GPU" == CUDA ]] || fail "--cufftmp needs --gpu CUDA"
 begin
 need mpicc mpic++
 options=()
