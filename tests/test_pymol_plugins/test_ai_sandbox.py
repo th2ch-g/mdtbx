@@ -56,6 +56,12 @@ def test_ordinary_requests_run(tmp_path):
         ("pymol", "set dash_color, 0xff0000\nset label_position, [0, 1.5, 2]"),
         ("pymol", "bg_color white\nset cartoon_transparency, 0.5, chain A"),
         ("pymol", "save out.pdb, mol\nramp_new r, mol, [0, 5], [red, 0xff00ff]"),
+        ("pymol", "label name CA, oneletter + str(int(resi))"),
+        (
+            "python",
+            "scale = {'1': 3.0}\n"
+            "cmd.alter('resi 2', 'q=max(b, scale[\"1\"])', space={'scale': scale})",
+        ),
         (
             "python",
             "found = []\n"
@@ -143,6 +149,14 @@ def test_escapes_are_rejected(tmp_path):
             f"cmd.ramp_new('r', 'mol', '[0,1]', {'[1]#,' + nested!r})",
             f"cmd.pseudoatom('p', pos=[{nested!r}, 1, 2])",
             "cmd.iterate('all', 'str=1')",
+            "f = []\ncmd.iterate('all', 'f.append(eval)', space={'f': f})\n"
+            "max(['().__class__'], key=f[0])",
+            "d = {'n': 1}\ncmd.iterate('all', 'n', space=d)\n"
+            "max(['().__class__'], key=d['__builtins__']['eval'])",
+            "cmd.iterate('all', 'abs(b)', space={'abs': print})",
+            "cmd.iterate('all', 'n', space={'n': [cmd]})",
+            "cmd.iterate('all', 'n', space={'__builtins__': {}})",
+            "cmd.iterate('all', 'cmd')",
         )
     ]
     results, _values, _label_size = _run(blocks, tmp_path)

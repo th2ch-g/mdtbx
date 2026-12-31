@@ -69,6 +69,11 @@ WRITABLE_ATOM_PROPERTIES = {
     *("alt", "b", "chain", "color", "elem", "formal_charge", "name", "partial_charge"),
     *("q", "resi", "resn", "resv", "segi", "ss", "type", "vdw", "x", "y", "z"),
 }
+READABLE_NAMES = WRITABLE_ATOM_PROPERTIES | {
+    *("ID", "cartoon", "elec_radius", "explicit_degree", "explicit_valence", "flags"),
+    *("geom", "index", "label", "model", "numeric_type", "oneletter"),
+    *("protons", "rank", "reps", "state", "stereo", "text_type", "valence"),
+}
 EXPRESSION_CALLS = {"abs", "float", "int", "len", "max", "min", "round", "str"}
 EXPRESSION_NODES = (
     *(ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.Name, ast.Constant),
@@ -232,7 +237,13 @@ def _call(name: str, args: tuple, kwargs: dict):
     function = _resolve(name)
     bound = inspect.signature(function).bind(*args, **kwargs)
     _validate_arguments(name, bound.arguments)
-    return function(*args, **kwargs)
+    if bound.arguments.get("space") is not None:
+        # Evaluation would otherwise add the real builtins to the caller's dict.
+        bound.arguments["space"] = {
+            **bound.arguments["space"],
+            "__builtins__": {key: SAFE_BUILTINS[key] for key in EXPRESSION_CALLS},
+        }
+    return function(*bound.args, **bound.kwargs)
 
 
 def _validate_arguments(name: str, arguments: dict) -> None:
@@ -242,7 +253,9 @@ def _validate_arguments(name: str, arguments: dict) -> None:
     for key in EVALUATED_ARGUMENTS.get(name, ()):
         _validate_value(arguments.get(key, ""))
     if name in EXPRESSION_COMMANDS:
-        _validate_expression(arguments.get("expression", ""))
+        space = arguments.get("space")
+        _validate_space(space)
+        _validate_expression(arguments.get("expression", ""), set(space or ()))
     elif name in {"set", "unset"}:
         # PyMOL also resolves numbers and abbreviations.
         key = str(arguments.get("name", ""))
@@ -313,7 +326,33 @@ def _validate_path(arguments: dict, suffixes: tuple[str, ...]) -> str:
     return path
 
 
-def _validate_expression(expression: object) -> None:
+def _validate_space(space: object) -> None:
+    """Accept only named data, so that no function reaches an expression."""
+    if space is None:
+        return
+    if type(space) is not dict or not all(
+        type(key) is str
+        and key.isidentifier()
+        and not key.startswith("_")
+        and key not in EXPRESSION_CALLS
+        for key in space
+    ):
+        raise RuntimeError("space must be a dict of plain names")
+    pending, seen = list(space.values()), set()
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if type(value) is dict:
+            pending += [*value.keys(), *value.values()]
+        elif type(value) in (list, tuple, set):
+            pending += value
+        elif value is not None and type(value) not in (str, int, float, bool):
+            raise RuntimeError("space may only contain data")
+
+
+def _validate_expression(expression: object, names: set[str]) -> None:
     """Accept arithmetic and assignments over atom properties only."""
     if not isinstance(expression, str):
         raise RuntimeError("An atom expression must be a string")
@@ -322,6 +361,7 @@ def _validate_expression(expression: object) -> None:
     except SyntaxError as error:
         raise RuntimeError(f"Invalid atom expression: {expression}") from error
     appends = set()
+    called = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             function = node.func
@@ -331,17 +371,19 @@ def _validate_expression(expression: object) -> None:
                 and isinstance(function.value, ast.Name)
             ):
                 appends.add(function)
-            elif not (
-                isinstance(function, ast.Name) and function.id in EXPRESSION_CALLS
-            ):
+            elif isinstance(function, ast.Name) and function.id in EXPRESSION_CALLS:
+                called.add(function)
+            else:
                 raise RuntimeError(f"Unsafe expression: {expression}")
     for node in ast.walk(tree):
-        if node in appends:
+        if node in appends or node in called:
             continue
         allowed = isinstance(node, EXPRESSION_NODES)
         if isinstance(node, ast.Name):
-            allowed = not node.id.startswith("_") and (
-                isinstance(node.ctx, ast.Load) or node.id in WRITABLE_ATOM_PROPERTIES
+            allowed = node.id in (
+                READABLE_NAMES | names
+                if isinstance(node.ctx, ast.Load)
+                else WRITABLE_ATOM_PROPERTIES
             )
         elif isinstance(node, ast.Subscript):
             allowed = isinstance(node.ctx, ast.Load)
