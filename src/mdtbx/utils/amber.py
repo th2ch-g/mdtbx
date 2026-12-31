@@ -30,3 +30,29 @@ def check_net_charge(net_charge: float, *, neutral: bool) -> None:
         raise RuntimeError(f"Total charge is not an integer: {net_charge:.4f} e")
     if neutral and abs(net_charge) > CHARGE_TOLERANCE:
         raise RuntimeError(f"System is not neutral: {net_charge:.4f} e")
+
+
+def normalize_mol2_charges(path: str | Path, charge: int) -> float:
+    """Spread the antechamber rounding residual evenly; return that residual."""
+    path = Path(path)
+    lines = path.read_text().splitlines()
+    start = lines.index("@<TRIPOS>ATOM") + 1
+    rows = []
+    for index in range(start, len(lines)):
+        if lines[index].startswith("@"):
+            break
+        if lines[index].strip():
+            rows.append(index)
+    charges = [round(float(lines[index].split()[8]) * 1_000_000) for index in rows]
+    residual = charge * 1_000_000 - sum(charges)
+    if abs(residual) > CHARGE_TOLERANCE * 1_000_000:
+        raise RuntimeError(
+            f"Charges in {path} sum to {sum(charges) / 1e6:.6f} e, expected {charge}"
+        )
+    share, remainder = divmod(residual, len(rows))
+    for order, (index, value) in enumerate(zip(rows, charges)):
+        value += share + (order < remainder)
+        prefix, _, _ = lines[index].rpartition(lines[index].split()[8])
+        lines[index] = f"{prefix}{value / 1e6:.6f}"
+    path.write_text("\n".join(lines) + "\n")
+    return residual / 1e6

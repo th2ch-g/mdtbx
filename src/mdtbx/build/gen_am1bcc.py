@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from ..logger import generate_logger
+from ..utils.amber import normalize_mol2_charges
 from ..utils.proc import run_cmd
 from ..utils.tleap import run_tleap
 
@@ -76,6 +77,8 @@ def run(args):
         "mol2",
         "-c",
         "bcc",
+        "-at",
+        "gaff2",
         "-s",
         "2",
         "-nc",
@@ -88,6 +91,7 @@ def run(args):
         "y",
     ]
     run_cmd(cmd, log=f"{mol2} generated", cwd=outdir)
+    residual = normalize_mol2_charges(mol2, args.charge)
 
     cmd = [
         "parmchk2",
@@ -131,6 +135,7 @@ quit
         "structure": str(structure),
         "resname": args.resname,
         "charge": args.charge,
+        "charge_residual_spread_e": residual,
         "multiplicity": args.multiplicity,
         "mol2": str(mol2),
         "frcmod": str(frcmod),

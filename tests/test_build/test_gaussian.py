@@ -24,6 +24,23 @@ def test_configure_gaussian_input_updates_resources_and_charge(tmp_path):
     assert "-1 2\n" in text
 
 
+def test_configure_gaussian_input_fills_a_blank_title(tmp_path):
+    input_path = tmp_path / "input.gjf"
+    input_path.write_text("%old\n#old\n\n \n\n0 1\nC 0.0 0.0 0.0\n\n")
+
+    gaussian.configure_gaussian_input(
+        input_path,
+        checkpoint="job.chk",
+        memory_gb=8,
+        threads=8,
+        route="#p hf/6-31g(d)",
+        charge=0,
+        multiplicity=1,
+    )
+
+    assert "\n\nmdtbx\n\n0 1\n" in input_path.read_text()
+
+
 def test_configure_gaussian_input_requires_charge_line(tmp_path):
     input_path = tmp_path / "input.gjf"
     input_path.write_text("%chk=old\n%mem=1GB\nC 0.0 0.0 0.0\n")
@@ -115,6 +132,7 @@ def test_gen_resp_no_opt_uses_shared_helpers(monkeypatch, tmp_path):
         lambda command, **_kwargs: commands.append(command),
     )
     monkeypatch.setattr(gen_resp, "run_tleap", lambda _text: None)
+    monkeypatch.setattr(gen_resp, "normalize_mol2_charges", lambda *_args: 0.0)
     args = types.SimpleNamespace(
         structure="ligand with spaces.mol2",
         resname="LIG",

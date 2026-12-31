@@ -77,6 +77,7 @@ def test_gen_am1bcc_reuses_tleap_helper(tmp_path, monkeypatch):
         "run_tleap",
         lambda input_text, **_kwargs: tleap_inputs.append(input_text),
     )
+    monkeypatch.setattr(gen_am1bcc, "normalize_mol2_charges", lambda *_args: 0.0)
     args = types.SimpleNamespace(
         structure="ligand with spaces.mol",
         resname="LIG",
@@ -89,6 +90,7 @@ def test_gen_am1bcc_reuses_tleap_helper(tmp_path, monkeypatch):
 
     assert all(isinstance(command, list) for command in commands)
     assert commands[0][commands[0].index("-fi") + 1] == "mdl"
+    assert commands[0][commands[0].index("-at") + 1] == "gaff2"
     assert commands[0][commands[0].index("-i") + 1].endswith("ligand with spaces.mol")
     assert len(tleap_inputs) == 1
     assert "saveoff LIG " in tleap_inputs[0]

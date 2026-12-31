@@ -47,6 +47,9 @@ def configure_gaussian_input(
         except ValueError:
             continue
         lines[index] = f"{charge} {multiplicity}\n"
+        # Gaussian reads a blank title as the end of the title section.
+        if index >= 2 and not lines[index - 2].strip():
+            lines[index - 2] = "mdtbx\n"
         break
     else:
         raise ValueError(f"Charge and multiplicity line not found in {input_path}")

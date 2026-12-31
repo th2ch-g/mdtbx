@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ..config import GAUSSIAN_CMD, SINGLE_POINT_CALCULATION, STRUCTURE_OPTIMIZATION
 from ..logger import generate_logger
+from ..utils.amber import normalize_mol2_charges
 from ..utils.proc import run_cmd
 from ..utils.tleap import run_tleap
 from .gaussian import (
@@ -138,6 +139,7 @@ def run(args):
         "y",
     ]
     run_cmd(cmd, log=f"{args.resname}.mol2 generated")
+    residual = normalize_mol2_charges(f"{args.resname}.mol2", args.charge)
 
     for path in ("QOUT", "esout", "punch", "qout"):
         Path(path).unlink(missing_ok=True)
@@ -169,4 +171,5 @@ quit
     return {
         "outputs": [f"{args.resname}.{ext}" for ext in ("mol2", "frcmod", "lib")],
         "charge_e": args.charge,
+        "charge_residual_spread_e": residual,
     }
