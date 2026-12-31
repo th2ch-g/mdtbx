@@ -1,7 +1,6 @@
 import argparse
 import json
 from pathlib import Path
-import sys
 from ..config import SYSTEM_NAME
 from ..logger import generate_logger
 from ..utils.tleap import run_tleap
@@ -187,8 +186,7 @@ def run(args):
                 if args.ligparam is not None:
                     parts = args.ligparam.split(":")
                     if len(parts) != 2:
-                        LOGGER.error("--ligparam must be in FRCMOD:LIB format")
-                        sys.exit(1)
+                        raise ValueError("--ligparam must be in FRCMOD:LIB format")
                     frcmod, lib = (
                         str(Path(value).expanduser().resolve()) for value in parts
                     )

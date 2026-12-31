@@ -23,13 +23,12 @@ def add_subcmd(subparsers):
         nargs=argparse.REMAINDER,
         help="The command and its arguments to execute.",
     )
-    parser.set_defaults(func=run)
+    parser.set_defaults(func=run, json_result=False)
 
 
 def run(args):
     if not args.command:
-        LOGGER.error("No command provided to run.")
-        return
+        raise ValueError("No command provided to run")
 
     project_root = Path(__file__).resolve().parents[3]
     command = list(args.command)

@@ -9,7 +9,7 @@ def add_subcmd(subparsers):
         help="Print the agent guide",
         description="Print the bundled English agent guide as Markdown to stdout.",
     )
-    parser.set_defaults(func=run)
+    parser.set_defaults(func=run, json_result=False)
 
 
 def run(args):
