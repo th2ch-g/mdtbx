@@ -83,3 +83,4 @@ def run(args):
 
     with open(output, "w") as f:
         f.writelines(lines)
+    return {"outputs": [output]}

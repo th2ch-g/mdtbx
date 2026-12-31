@@ -141,3 +141,4 @@ quit
         json.dumps(manifest, indent=2) + "\n"
     )
     LOGGER.info(f"{library} and {pdb} generated")
+    return manifest

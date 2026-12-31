@@ -81,3 +81,4 @@ def run(args):
             )
         )
         LOGGER.info("Finished ABFE leg %s", leg)
+    return {"path": str(base), "legs": legs}

@@ -32,6 +32,9 @@ def test_build_solution_default_template_exists_and_outdir_is_created(
     outdir = tmp_path / "build_solution" / "output"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(build_solution, "run_tleap", fake)
+    monkeypatch.setattr(
+        build_solution, "summarize_amber_system", lambda _path: {"net_charge_e": 0.0}
+    )
     monkeypatch.setattr(build_solution, "repack_water", lambda *_args, **_kwargs: None)
 
     args = _parse_args(build_solution.add_subcmd, ["build_solution", "-o", str(outdir)])
@@ -54,6 +57,9 @@ def test_build_solution_repacks_water_with_packmol(tmp_path, monkeypatch):
     repack_calls = []
     outdir = tmp_path / "output"
     monkeypatch.setattr(build_solution, "run_tleap", fake)
+    monkeypatch.setattr(
+        build_solution, "summarize_amber_system", lambda _path: {"net_charge_e": 0.0}
+    )
     monkeypatch.setattr(
         build_solution,
         "repack_water",
@@ -159,3 +165,20 @@ def test_center_pdb_in_box_rejects_oversized_solute(tmp_path):
         build_solution._center_pdb_in_box(
             source, tmp_path / "centered.pdb", [20.0, 30.0, 40.0]
         )
+
+
+@pytest.mark.parametrize(
+    ("charge", "neutral", "message"),
+    [(-4.0, True, "not neutral"), (0.4, False, "not an integer")],
+)
+def test_check_net_charge_rejects_bad_totals(charge, neutral, message):
+    from mdtbx.utils.amber import check_net_charge
+
+    with pytest.raises(RuntimeError, match=message):
+        check_net_charge(charge, neutral=neutral)
+
+
+def test_check_net_charge_allows_charged_systems_without_ions():
+    from mdtbx.utils.amber import check_net_charge
+
+    check_net_charge(-6.0001, neutral=False)

@@ -93,3 +93,4 @@ def run(args):
         f.writelines(lines)
 
     LOGGER.info("Updated %d selected atoms in %s", updated_count, output_path)
+    return {"outputs": [str(output_path)], "updated_atoms": updated_count}

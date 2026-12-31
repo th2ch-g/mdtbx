@@ -235,7 +235,7 @@ def run(args):
                 raise FileNotFoundError(f"PLUMED input not found: {plumed_file}")
             command.extend(["-plumed", str(plumed_file), "-hrex", "-dlb", "no"])
         run_cmd(command, log=f"Finished {len(selected)} FEP windows")
-        return
+        return {"windows": [index for index, _directory in selected]}
 
     for index, directory in selected:
         command = [
@@ -252,3 +252,4 @@ def run(args):
         if not args.no_continue and checkpoint.is_file():
             command.extend(["-cpi", checkpoint.name])
         run_cmd(command, cwd=directory, log=f"Finished FEP window {index}")
+    return {"windows": [index for index, _directory in selected]}

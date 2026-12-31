@@ -126,3 +126,19 @@ class TestGenPosresRun:
         include_index = updated.index('#include "posres_Protein.itp"')
         assert updated.index("  8   9   1") < include_index
         assert include_index < updated.index("[ moleculetype ]", include_index)
+
+    def test_empty_selection_fails_without_touching_the_topology(
+        self, sample_top_path, tmp_path
+    ):
+        import pytest
+
+        from mdtbx.build.gen_posres import run
+
+        top_copy = tmp_path / "test.top"
+        shutil.copy(str(sample_top_path), str(top_copy))
+        before = top_copy.read_text()
+
+        with pytest.raises(ValueError, match="No atoms selected"):
+            run(self._make_args(top_copy, tmp_path / "posres", "resname ZZZ"))
+
+        assert top_copy.read_text() == before

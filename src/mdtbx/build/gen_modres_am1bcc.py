@@ -1,4 +1,5 @@
 import argparse
+import shutil
 from pathlib import Path
 
 from ..logger import generate_logger
@@ -129,10 +130,12 @@ CHARGE {args.charge}
     ]
     run_cmd(cmd, log=f"{args.resname}.prepin generated")
 
-    parm10_path = (
-        Path(__file__).parent.parent.parent
-        / ".pixi/envs/default/dat/leap/parm/parm10.dat"
-    )
+    antechamber = shutil.which("antechamber")
+    if antechamber is None:
+        raise FileNotFoundError("antechamber not found on PATH")
+    parm10_path = Path(antechamber).parent.parent / "dat/leap/parm/parm10.dat"
+    if not parm10_path.is_file():
+        raise FileNotFoundError(f"parm10.dat not found: {parm10_path}")
     cmd = [
         "parmchk2",
         "-i",
@@ -171,3 +174,11 @@ CHARGE {args.charge}
         "gaff2",
     ]
     run_cmd(cmd, log=f"{args.resname}_2.frcmod generated")
+    return {
+        "outputs": [
+            f"{args.resname}.prepin",
+            f"{args.resname}_1.frcmod",
+            f"{args.resname}_2.frcmod",
+        ],
+        "charge_e": args.charge,
+    }

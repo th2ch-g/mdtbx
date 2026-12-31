@@ -229,3 +229,12 @@ RESIDUE_SYMBOL: {args.resname}
     loadamberparams {args.resname}_gaff2.frcmod
     loadamberparams {args.resname}_parm10.frcmod'
     """
+    return {
+        "outputs": [
+            f"{args.resname}.prep",
+            f"{args.resname}_parm10.frcmod",
+            f"{args.resname}_gaff2.frcmod",
+        ],
+        "charge_e": args.charge,
+        "manual_step": f"Set the main-chain atom types to M in {args.resname}.prep",
+    }

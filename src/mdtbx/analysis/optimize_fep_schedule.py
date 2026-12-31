@@ -83,3 +83,4 @@ def run(args):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(schedule, indent=2) + "\n")
     LOGGER.info("Wrote optimized FEP schedule to %s", output)
+    return schedule

@@ -153,3 +153,7 @@ def run(args):
                 cmd.remove("target and resn CYX and name HG")
                 cmd.save(args.output_pdb, "target")
                 LOGGER.info(f"{args.output_pdb} generated")
+        return {
+            "outputs": [p for p in (args.output, args.output_pdb) if p is not None],
+            "bonds": [[bond["residue1"], bond["residue2"]] for bond in bonds],
+        }

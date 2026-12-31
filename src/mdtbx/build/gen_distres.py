@@ -219,3 +219,7 @@ def run(args):
         f.write("#endif\n")
 
     _append_include_once(topology_path, output_path)
+    return {
+        "outputs": [str(output_path), str(topology_path)],
+        "restraints": len(target_atom_indices1),
+    }

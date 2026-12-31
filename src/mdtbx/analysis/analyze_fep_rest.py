@@ -388,3 +388,4 @@ def run(args):
         delta_g,
         uncertainty,
     )
+    return output

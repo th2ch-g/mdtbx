@@ -166,3 +166,7 @@ quit
     """
     run_tleap(cmd_tleap)
     LOGGER.info(f"{args.resname}.lib generated")
+    return {
+        "outputs": [f"{args.resname}.{ext}" for ext in ("mol2", "frcmod", "lib")],
+        "charge_e": args.charge,
+    }

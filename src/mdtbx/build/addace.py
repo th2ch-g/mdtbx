@@ -51,3 +51,4 @@ def run(args):
 
     with open(f"{args.output_prefix}.pdb", "w") as f:
         f.writelines(lines)
+    return {"outputs": [f"{args.output_prefix}.pdb"]}

@@ -155,3 +155,4 @@ def run(args):
         values["calculated_delta_delta_g_kj_mol"],
         values["calculated_uncertainty_kj_mol"],
     )
+    return output

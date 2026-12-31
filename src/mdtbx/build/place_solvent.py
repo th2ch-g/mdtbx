@@ -737,3 +737,4 @@ def run(args):
             LOGGER.info("Intermediate files removed")
         else:
             LOGGER.info(f"Intermediate files kept in {workdir}")
+    return {"outputs": [str(output_path)], "sites": len(coords)}

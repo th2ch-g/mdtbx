@@ -349,3 +349,4 @@ def run(args):
         for cycle_dir in cycle_dirs:
             (cycle_dir / f"prd_all{ext}").unlink(missing_ok=True)
         LOGGER.info("Per-cycle trajectories removed")
+    return {"outputs": [str(output_path)]}

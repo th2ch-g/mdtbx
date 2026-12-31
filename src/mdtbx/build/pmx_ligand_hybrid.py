@@ -345,3 +345,4 @@ def run(args):
     }
     (outdir / "hybrid_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Generated validated PMX hybrid topology in %s", outdir)
+    return manifest

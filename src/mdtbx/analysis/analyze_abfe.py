@@ -207,3 +207,4 @@ def run(args):
         total,
         uncertainty,
     )
+    return output

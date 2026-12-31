@@ -234,3 +234,4 @@ def run(args):
         output["delta_g_kcal_mol"],
         output["uncertainty_kcal_mol"],
     )
+    return output

@@ -557,3 +557,4 @@ def run(args):
     }
     (outdir / ABFE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Generated ABFE cycle in %s", outdir)
+    return manifest

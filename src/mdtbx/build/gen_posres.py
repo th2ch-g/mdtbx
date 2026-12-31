@@ -59,6 +59,8 @@ def run(args):
     all_moleculetypes = parser.get_all_moleculetypes()
     LOGGER.info(f"all_moleculetypes: {all_moleculetypes}")
     pad_count = 0
+    restrained = {}
+    outputs = []
     for moleculetypes in all_moleculetypes:
         atoms = parser.get_atoms_in(moleculetypes)
         target_atom_indices = []
@@ -71,7 +73,9 @@ def run(args):
             LOGGER.info(f"Skip {moleculetypes}")
             continue
 
+        restrained[moleculetypes] = len(target_atom_indices)
         itp_path = Path(f"{args.output_prefix}_{moleculetypes}.itp")
+        outputs.append(str(itp_path))
         itp_path.parent.mkdir(parents=True, exist_ok=True)
         with itp_path.open("w") as f:
             f.write(f"#ifdef {const}\n")
@@ -94,6 +98,14 @@ def run(args):
             LOGGER.info(f"{itp_path} inserted")
             pad_count += 1
 
-    # update
+    if not restrained:
+        raise ValueError(f"No atoms selected for restraints: {args.selection}")
+
     with open(args.topology, "w") as f:
         f.writelines(lines)
+    return {
+        "outputs": [*outputs, str(args.topology)],
+        "define": const,
+        "force_constant_define": force_const,
+        "restrained_atoms_per_moleculetype": restrained,
+    }

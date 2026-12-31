@@ -297,3 +297,4 @@ def run(args):
         sigma_list.append(math.sqrt(ndf) * (D0 + D1 * t2))
 
     _print_table(args, t_list, mu_list, sigma_list, mm_list, ss_list, p_list)
+    return {"temperatures_k": t_list, "exchange_probabilities": p_list}

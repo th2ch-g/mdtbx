@@ -133,3 +133,4 @@ def run(args):
         f.write("\n".join(new_lines) + "\n")
 
     LOGGER.info(f"{args.output} updated")
+    return {"outputs": [str(args.output)], "atoms": len(reference_atom_keys)}

@@ -442,3 +442,8 @@ def run(args):
     LOGGER.info(f"Best params: {best_trial.params}")
     LOGGER.info(f"Saved best result to {output_path}")
     LOGGER.info(f"Saved trial history to {history_path}")
+    return {
+        "outputs": [str(output_path), str(history_path)],
+        "best_ns_per_day": best_trial.value,
+        "best_params": best_trial.params,
+    }

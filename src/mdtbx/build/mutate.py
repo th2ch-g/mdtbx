@@ -142,3 +142,4 @@ def run(args):
         pymol_cmd.save(str(output_pdb), object_name)
 
     LOGGER.info(f"{output_pdb} generated")
+    return {"outputs": [str(output_pdb)], "mutant": mutant}

@@ -349,3 +349,4 @@ def run(args):
     }
     (outdir / FEP_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info(f"Generated {window_count} FEP windows in {outdir}")
+    return manifest

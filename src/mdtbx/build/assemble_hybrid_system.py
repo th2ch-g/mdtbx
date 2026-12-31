@@ -315,3 +315,4 @@ def run(args):
         json.dumps(manifest, indent=2) + "\n"
     )
     LOGGER.info("Assembled hybrid system in %s", outdir)
+    return manifest

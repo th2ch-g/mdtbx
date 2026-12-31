@@ -361,3 +361,4 @@ def run(args):
             LOGGER.info(f"Saved average structure to {average_path}")
     output_path = save_npy(args.output, pc)
     LOGGER.info(f"Saved to {output_path}")
+    return {"outputs": [str(output_path)], "shape": list(pc.shape)}
