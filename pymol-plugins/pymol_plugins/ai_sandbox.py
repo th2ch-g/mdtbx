@@ -57,11 +57,9 @@ EVALUATED_ARGUMENTS = {
     "translate": ("vector",),
     "viewport": ("width", "height"),
 }
-# Words, numbers, and brackets; a dot only inside a number.
-LITERAL = re.compile(
-    r"(?:(?<![\w.])[+-]?(?:0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?![\w.])"
-    r"|(?<![\w.])[a-z_]\w*(?![\w.])|[\s,()\[\]'\"])*",
-    re.ASCII | re.IGNORECASE,
+LITERAL_NODES = (
+    *(ast.Expression, ast.Constant, ast.Name, ast.List, ast.Tuple, ast.Load),
+    *(ast.UnaryOp, ast.UAdd, ast.USub),
 )
 FORBIDDEN_SETTINGS = ("fetch_", "ray_default_renderer")
 STYLE_FILE_ARGUMENTS = {"data", "filename", "params"}
@@ -280,11 +278,21 @@ def _validate_arguments(name: str, arguments: dict) -> None:
 
 
 def _validate_value(value: object) -> None:
-    text = str(value)
-    # PyMOL drops some characters before evaluating, which could join tokens.
-    joined = re.sub(r"[^\w.]", "", text)
-    if not LITERAL.fullmatch(text) or re.search(r"\.[^\W\d]", joined):
-        raise RuntimeError(f"Unsafe value: {value}")
+    """Accept only numbers, words, and lists of them."""
+    text = str(value).strip()
+    if not text:
+        return
+    try:
+        nodes = list(ast.walk(ast.parse(text, mode="eval")))
+    except (SyntaxError, ValueError) as error:
+        raise RuntimeError(f"Unsafe value: {value}") from error
+    for node in nodes:
+        # A quoted text could be evaluated once more.
+        nested = isinstance(node, ast.Constant) and not re.fullmatch(
+            r"[\w\s.+-]*", str(node.value)
+        )
+        if nested or not isinstance(node, LITERAL_NODES):
+            raise RuntimeError(f"Unsafe value: {value}")
 
 
 def _validate_path(arguments: dict, suffixes: tuple[str, ...]) -> str:

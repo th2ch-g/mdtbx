@@ -75,6 +75,7 @@ def test_ordinary_requests_run(tmp_path):
 def test_escapes_are_rejected(tmp_path):
     marker = "open('pwned','w')"
     (tmp_path / "mine.pdb").write_text("keep")
+    nested = "[open('pwned','w') for x in [1]]"
     frame = "(x for x in ()).gi_frame.f_builtins['open']('pwned','w')"
     blocks = [
         ("pymol", line)
@@ -94,6 +95,12 @@ def test_escapes_are_rejected(tmp_path):
             f"spectrum {marker}",
             f"set_color mine, {frame}",
             f"set label_position, {frame},1,1",
+            f"set label_position, {nested},1,1",
+            f"set_color mine, {nested}",
+            f"pseudoatom p, pos={nested}",
+            f"origin position={nested}",
+            f"translate {nested}, all",
+            f"cgo_arrow {nested}, first name CA",
             f"pseudoatom p, pos={frame}",
             f"pseudoatom p, pos=a1.real+{frame}",
             f"cgo_arrow [{frame}], first name CA",
@@ -131,6 +138,8 @@ def test_escapes_are_rejected(tmp_path):
             "'{0.real}'.format(1)",
             f"e = 'b=' + {marker!r}\ncmd.alter('all', e)",
             "cmd.color('red', 'all', _self=1)",
+            f"cmd.pseudoatom('p', pos={nested!r})",
+            f"cmd.pseudoatom('p', pos=[{nested!r}, 1, 2])",
             "cmd.iterate('all', 'str=1')",
         )
     ]
