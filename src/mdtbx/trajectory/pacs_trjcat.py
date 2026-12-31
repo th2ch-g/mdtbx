@@ -130,6 +130,12 @@ def _input_trajectories(cycle_dir, trjname):
     """Return every trajectory that belongs to one cycle."""
     replica_dirs = _list_subdirs(cycle_dir, "replica")
     if _cycle_number(cycle_dir) == 0:
+        if len(replica_dirs) > 1:
+            LOGGER.warning(
+                "Only %s of %s is used, because cycle 0 is the common start",
+                replica_dirs[0].name,
+                cycle_dir,
+            )
         replica_dirs = replica_dirs[:1]
     trajectories = [replica_dir / trjname for replica_dir in replica_dirs]
     missing = [path for path in trajectories if not path.is_file()]
