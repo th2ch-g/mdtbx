@@ -276,6 +276,20 @@ build_production_reference() {
 
 banner "job ${SLURM_JOB_ID}  $(hostname)  ${SYSTEM_DIR}"
 "$GROMACS_BIN" --version 2> /dev/null | awk '/GROMACS version|GPU support|SIMD/ {print "  " $0}'
+# Continue the clock: grompp starts every segment at zero, and trjcat would then
+# overwrite one segment with the next.
+segment_mdp() {
+    local segment="$1"
+    awk -v before="$((segment - 1))" '
+        {line=$0; sub(/;.*/, "", line); split(line, field, "=")
+         key=tolower(field[1]); gsub(/[ \t]/, "", key); gsub(/_/, "-", key)}
+        key == "init-step" {first=field[2]+0; next}
+        key == "nsteps" {steps=field[2]+0}
+        {print}
+        END {if (steps <= 0) exit 1; printf "init-step = %.0f\n", first + before * steps}
+    ' prd.mdp > "$2" || fail "prd.mdp needs a positive nsteps"
+}
+
 run_stage mini mini.mdp gmx.gro
 run_stage eq1 eq1.mdp mini.gro
 previous_stage=eq1
@@ -291,12 +305,15 @@ done
 for segment in $(seq 1 "$PRODUCTION_SEGMENTS"); do
     stage="${PRODUCTION_PREFIX}${segment}"
     restraint_reference=eq6.gro
+    production_mdp=prd.mdp
     if ((segment > 1)); then
+        production_mdp="${stage}.mdp"
+        segment_mdp "$segment" "$production_mdp"
         restraint_reference="$(build_production_reference "$stage" "${previous_stage}.gro")"
     fi
     run_stage \
         "$stage" \
-        prd.mdp \
+        "$production_mdp" \
         "${previous_stage}.gro" \
         "${previous_stage}.cpt" \
         "$restraint_reference"

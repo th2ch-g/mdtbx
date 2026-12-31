@@ -98,6 +98,14 @@ def test_native_segments_and_restart(tmp_path, restrained):
             path.read_text()[-4000:] for path in tmp_path.glob("*.grompp.log")
         )
         pytest.fail(result.stderr[-5000:] + logs)
+    starts = [
+        re.search(
+            r"init-step\s*=\s*(\d+)",
+            run([GROMACS, "dump", "-s", name], tmp_path).stdout,
+        )[1]
+        for name in ("prd1.tpr", "prd2.tpr")
+    ]
+    assert starts == ["0", "200"]
     if restrained:
         first_com, first = reference_metadata(tmp_path, "prd1")
         second_com, second = reference_metadata(tmp_path, "prd2")
@@ -113,7 +121,7 @@ def test_native_segments_and_restart(tmp_path, restrained):
         for path in tmp_path.glob("*.tpr")
     }
     result = run(["bash", "run_slurm.sh"], tmp_path, environment)
-    assert result.stdout.count("Validated completed stage:") == 9
+    assert result.stdout.count("already complete, checksums verified") == 9
     for path, (digest, modified) in tprs.items():
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
         assert path.stat().st_mtime_ns == modified

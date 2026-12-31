@@ -22,9 +22,11 @@ Ask about **bold** items; propose the others with a reason.
 
 - Box size: solute extent plus at least 10 Å on every side; larger when the
   solute can unfold or rotate
-- **Salt and concentration.** `build_solution` adds `floor(C × V × N_A)` of the
-  salt from the _box_ volume, and counter-ions that neutralise the solute are
-  counted in, not added on top. Write the resulting integer counts.
+- **Salt and concentration.** `build_solution` adds N = floor(C × V × N*A)
+  cations from the \_box* volume, then neutralises with anions. A solute of
+  charge +q gives N cations and N + q anions; a solute of charge −q gives
+  max(N, q) cations and max(N − q, 0) anions, so its salt is reduced by q pairs.
+  Write the resulting integer counts and confirm the convention.
 - **Lipid composition per leaflet**, and the orientation of the protein
 
 ## Run

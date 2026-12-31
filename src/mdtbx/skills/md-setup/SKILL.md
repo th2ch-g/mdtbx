@@ -18,7 +18,7 @@ intermediates until the checks pass. Look up arguments with
    (renames CYS to CYX; pass `bonds.txt` lines to `--addpostcmd`).
    Point mutations: `mdtbx mutate`.
 2. **Ligand or modified residue.** See `references/parameters.md`.
-3. **Solvate** (Å, mol/L; a net charge is neutralised within the salt count):
+3. **Solvate** (Å, mol/L; see `md-plan` for how ions are counted):
 
    ```bash
    mdtbx build_solution -i prepared.pdb -o amber --boxsize 100 100 100 \

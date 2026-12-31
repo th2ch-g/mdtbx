@@ -10,12 +10,17 @@ additional analysis is welcome but must be labelled as such.
 
 ## Prepare the trajectory
 
-1. Join segments, keeping their times. Continued segments repeat the frame at
-   each boundary; `trjcat` drops it when times are correct:
+1. Join segments. `trjcat` replaces overlapping times, so segments whose clocks
+   all start at zero silently overwrite each other. `run_slurm.sh` continues the
+   clock; for other runs, read the first and last time of every file and use
+   `-settime` when they restart:
 
    ```bash
    mdtbx cmd gmx trjcat -f prd1.xtc prd2.xtc -o joined.xtc
    ```
+
+   The joined length must equal the sum of the segments. Put it in the protocol
+   as `trajectory/last_ps`.
 
    PaCS-MD cycles restart their clocks: use `mdtbx pacs_trjcat`.
 
