@@ -37,11 +37,15 @@ scene or deleting job status.
 Safety boundary
 ---------------
 
-Generated code is still auto-applied. Python is restricted to public
-``cmd.*`` calls and a small built-in set. Imports, private attributes, shell
-execution, script loading, Python-evaluation commands, and unknown PyMOL
-commands are rejected. A failed generated response is returned to the backend
-for correction, up to the configured attempt limit.
+Generated code is still auto-applied, but only commands on an explicit list
+run: display, selection, measurement, simple editing, and the plugin's own
+styles and selectors. PyMOL's command parser, which falls back to Python, is
+not used. Generated Python is limited to plain control flow and ``cmd.*``
+calls. Expressions for ``alter``, ``iterate``, and ``label`` may only do
+arithmetic and assignments on atom properties. Session files cannot be loaded,
+and ``save`` and ``png`` refuse to overwrite a file. A failed generated
+response is returned to the backend for correction, up to the configured
+attempt limit.
 
 Claude runs without tools or interactive permission prompts. Codex runs with
 an ephemeral session, a read-only sandbox, and approvals disabled. These

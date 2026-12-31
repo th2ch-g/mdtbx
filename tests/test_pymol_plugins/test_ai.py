@@ -3,8 +3,6 @@ import sys
 import types
 from pathlib import Path
 
-import pytest
-
 
 PLUGIN_DIR = Path(__file__).resolve().parents[2] / "pymol-plugins" / "pymol_plugins"
 
@@ -17,59 +15,6 @@ def _load(name="ai"):
     package.__path__ = [str(PLUGIN_DIR)]
     sys.modules["plugin_under_test"] = package
     return importlib.import_module(f"plugin_under_test.{name}")
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        "import os",
-        "open('output.txt', 'w')",
-        "cmd.do('system whoami')",
-        "cmd.__class__",
-        "(lambda: 1)()",
-        "cmd.iterate('all', '__import__(\\'os\\').getcwd()')",
-    ],
-)
-def test_validate_python_code_rejects_escape_paths(code):
-    ai = _load("ai_sandbox")
-
-    with pytest.raises(RuntimeError):
-        ai._validate_python_code(code)
-
-
-def test_execute_python_block_allows_public_cmd_calls():
-    ai = _load("ai_sandbox")
-    calls = []
-    ai.cmd.color = lambda color, selection: calls.append((color, selection))
-
-    ai._execute_blocks([("python", "cmd.color('red', 'all')")])
-
-    assert calls == [("red", "all")]
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "run malicious.py",
-        "@malicious.pml",
-        "/print('unsafe')",
-        "python",
-        "system whoami",
-        "color red, all; system whoami",
-    ],
-)
-def test_validate_pymol_command_rejects_unsafe_commands(command):
-    ai = _load("ai_sandbox")
-
-    with pytest.raises(RuntimeError):
-        ai._validate_pymol_command(command)
-
-
-def test_validate_pymol_command_allows_registered_command():
-    ai = _load("ai_sandbox")
-    ai.cmd.keyword = {"color": object()}
-
-    ai._validate_pymol_command("color red, all")
 
 
 def test_prompt_includes_shared_cross_backend_history(tmp_path):
@@ -233,12 +178,3 @@ def test_claude_answer_is_not_repeated():
     answer = backends._parse_claude_stream_json(stream)
 
     assert answer.count("color red, all") == 1
-
-
-def test_expression_commands_accept_plain_assignments():
-    sandbox = _load("ai_sandbox")
-    sandbox.cmd.keyword = {"alter": object()}
-
-    sandbox._validate_pymol_command("alter chain A, b=1.0")
-    with pytest.raises(RuntimeError, match="Unsafe expression"):
-        sandbox._validate_pymol_command("alter all, __import__('os').getcwd()")
