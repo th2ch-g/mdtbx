@@ -83,7 +83,13 @@ def _parse_energy_xvg(path):
             values.append(float(fields[1]))
     if not times:
         raise ValueError(f"No energy samples found in {path}")
-    return np.asarray(times), np.asarray(values)
+    times = np.asarray(times)
+    values = np.asarray(values)
+    if not np.all(np.isfinite(times)) or not np.all(np.isfinite(values)):
+        raise ValueError(f"Non-finite energy samples in {path}")
+    if np.any(np.diff(times) <= 0):
+        raise ValueError(f"Energy sample times are not strictly increasing in {path}")
+    return times, values
 
 
 def _filtered_energy(path, begin, end, subsample):
@@ -107,17 +113,16 @@ def _aligned_difference(reference_path, target_path, begin, end, subsample):
         end,
         subsample,
     )
-    target_by_time = {
-        round(float(time), 6): float(value) for time, value in zip(target_times, target)
-    }
-    differences = [
-        target_by_time[round(float(time), 6)] - float(value)
-        for time, value in zip(reference_times, reference)
-        if round(float(time), 6) in target_by_time
-    ]
+    if reference_times.shape != target_times.shape or not np.allclose(
+        reference_times, target_times, rtol=0.0, atol=1e-3
+    ):
+        raise ValueError(
+            f"Rerun frames do not match between {reference_path} and {target_path}"
+        )
+    differences = target - reference
     if len(differences) < 2:
         raise ValueError("FEP/REST analysis requires at least 2 aligned samples")
-    return np.asarray(differences)
+    return differences
 
 
 def _rerun_energy(args, trajectory, tpr, output_dir):
@@ -130,6 +135,8 @@ def _rerun_energy(args, trajectory, tpr, output_dir):
         ):
             return potential
     output_dir.mkdir(parents=True, exist_ok=True)
+    potential.unlink(missing_ok=True)
+    partial = output_dir / "potential.partial.xvg"
     command = [
         args.gmx,
         "mdrun",
@@ -171,17 +178,47 @@ def _rerun_energy(args, trajectory, tpr, output_dir):
             "-f",
             "rerun.edr",
             "-o",
-            "potential.xvg",
+            partial.name,
         ],
         cwd=output_dir,
         input="Potential\n",
     )
-    if not potential.is_file():
-        raise FileNotFoundError(f"Potential energy output not found: {potential}")
+    if not partial.is_file():
+        raise FileNotFoundError(f"Potential energy output not found: {partial}")
+    _parse_energy_xvg(partial)
+    partial.replace(potential)
     for trajectory_output in (output_dir / "rerun.trr", output_dir / "rerun.xtc"):
         if trajectory_output.is_file():
             trajectory_output.unlink()
     return potential
+
+
+def _statistical_inefficiency(series):
+    from pymbar.timeseries import statistical_inefficiency
+
+    if np.var(series) < 1e-20:
+        return 1.0
+    return float(statistical_inefficiency(series))
+
+
+def _bar_influence(forward, reverse, delta_f):
+    """Linear response of the BAR root to each forward and reverse sample."""
+    from scipy.special import expit
+
+    offset = np.log(len(forward) / len(reverse))
+    p = expit(delta_f - offset - forward)
+    q = expit(offset - reverse - delta_f)
+    slope = np.sum(p * (1.0 - p)) + np.sum(q * (1.0 - q))
+    if slope <= 0:
+        raise ValueError("Neighboring FEP/REST states have no phase-space overlap")
+    return (
+        -(p - p.mean()) * len(forward) / slope,
+        (q - q.mean()) * len(reverse) / slope,
+    )
+
+
+def _variance_of_mean(series):
+    return _statistical_inefficiency(series) * float(np.var(series)) / len(series)
 
 
 def _calculate_bar(
@@ -192,56 +229,60 @@ def _calculate_bar(
     end,
     subsample,
 ):
-    from pymbar.other_estimators import bar
+    from pymbar.other_estimators import bar, bar_overlap
 
     beta = 1.0 / (GAS_CONSTANT_KJ * temperature)
     pair_results = []
     total = 0.0
-    total_variance = 0.0
+    # Each state's samples enter both adjacent BAR pairs; add their responses
+    # before taking variances so that the shared samples stay correlated.
+    responses = [0.0] * state_count
     for state in range(state_count - 1):
-        forward = (
-            _aligned_difference(
-                energy_paths[(state, state)],
-                energy_paths[(state, state + 1)],
+        forward, reverse = (
+            beta
+            * _aligned_difference(
+                energy_paths[(source, source)],
+                energy_paths[(source, target)],
                 begin,
                 end,
                 subsample,
             )
-            * beta
+            for source, target in ((state, state + 1), (state + 1, state))
         )
-        reverse = (
-            _aligned_difference(
-                energy_paths[(state + 1, state + 1)],
-                energy_paths[(state + 1, state)],
-                begin,
-                end,
-                subsample,
-            )
-            * beta
-        )
-        result = bar(forward, reverse)
-        delta_g = float(result["Delta_f"]) / beta
-        uncertainty = float(result["dDelta_f"]) / beta
-        if not math.isfinite(uncertainty):
-            if np.var(forward) < 1e-20 and np.var(reverse) < 1e-20:
-                uncertainty = 0.0
-            else:
+        if np.ptp(forward) < 1e-8 and np.ptp(reverse) < 1e-8:
+            if abs(forward.mean() + reverse.mean()) > 1e-6:
                 raise ValueError(
-                    f"BAR uncertainty is not finite for states {state} and {state + 1}"
+                    f"States {state} and {state + 1} have no phase-space overlap"
                 )
+            delta_f = float(forward.mean())
+            overlap = 1.0
+        else:
+            delta_f = float(bar(forward, reverse, compute_uncertainty=False)["Delta_f"])
+            overlap = float(bar_overlap(forward, reverse))
+        if not math.isfinite(delta_f):
+            raise ValueError(f"BAR failed for states {state} and {state + 1}")
+        response_a, response_b = _bar_influence(forward, reverse, delta_f)
+        responses[state] = responses[state] + response_a
+        responses[state + 1] = responses[state + 1] + response_b
+        uncertainty = (
+            math.sqrt(_variance_of_mean(response_a) + _variance_of_mean(response_b))
+            / beta
+        )
+        delta_g = delta_f / beta
         pair_results.append(
             {
                 "state_a": state,
                 "state_b": state + 1,
                 "delta_g_kj_mol": delta_g,
                 "uncertainty_kj_mol": uncertainty,
+                "overlap": overlap,
                 "forward_samples": len(forward),
                 "reverse_samples": len(reverse),
             }
         )
         total += delta_g
-        total_variance += uncertainty**2
-    return pair_results, total, math.sqrt(total_variance)
+    variance = sum(_variance_of_mean(response) for response in responses)
+    return pair_results, total, math.sqrt(variance) / beta
 
 
 def _convergence_entry(index, begin, end, delta_g, uncertainty):
@@ -382,7 +423,7 @@ def run(args):
             "block_estimates": block_estimates,
             "cumulative_estimates": cumulative_estimates,
         }
-    output_path.write_text(json.dumps(output, indent=2) + "\n")
+    output_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
     LOGGER.info(
         "FEP/REST Delta G = %.3f +/- %.3f kJ/mol",
         delta_g,

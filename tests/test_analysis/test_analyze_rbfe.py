@@ -22,3 +22,29 @@ def test_calculate_uses_complex_minus_solvent_and_ki_ratio():
         3.4966, abs=1e-4
     )
     assert result["experimental_uncertainty_kj_mol"] == pytest.approx(1.0008, abs=1e-4)
+
+
+def test_legs_at_different_temperatures_are_rejected(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    from mdtbx.analysis.analyze_rbfe import run
+
+    for name, temperature in (("complex", 300.0), ("solvent", 310.0)):
+        (tmp_path / f"{name}.json").write_text(
+            json.dumps(
+                {
+                    "delta_g_kj_mol": 1.0,
+                    "uncertainty_kj_mol": 0.1,
+                    "temperature_k": temperature,
+                }
+            )
+        )
+    args = SimpleNamespace(
+        complex=tmp_path / "complex.json",
+        solvent=tmp_path / "solvent.json",
+        temperature=300.0,
+    )
+
+    with pytest.raises(ValueError, match="solvent leg was run at 310"):
+        run(args)

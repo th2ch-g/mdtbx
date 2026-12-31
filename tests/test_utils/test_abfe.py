@@ -167,3 +167,47 @@ def test_trajectory_anchor_selection_returns_low_variance_candidate(tmp_path):
     assert frame_count == 2
     assert score == pytest.approx(0.0, abs=1e-5)
     assert deviations["distance_nm"] == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("angle_spring", "dihedral_spring", "expected"),
+    [(41840.0, 41840.0, None), (0.1, 0.1, 7.009)],
+)
+def test_standard_state_correction_is_valid_for_any_stiffness(
+    angle_spring, dihedral_spring, expected
+):
+    rt = 0.00831446261815324 * 300.0
+    if expected is None:
+        # Harmonic closed form, exact in the stiff limit.
+        expected = rt * math.log(
+            8.0
+            * math.pi**2
+            * 1.6605390671738466
+            / 0.4**2
+            * math.sqrt(4.184e6 * angle_spring**2 * dihedral_spring**3)
+            / (2.0 * math.pi * rt) ** 3
+        )
+        distance_spring = 4.184e6
+    else:
+        distance_spring = 4184.0
+
+    value = boresch_standard_state_correction(
+        {"distance_nm": 0.4, "angles_rad": [math.pi / 2] * 2},
+        temperature=300.0,
+        distance_spring=distance_spring,
+        angle_spring=angle_spring,
+        dihedral_spring=dihedral_spring,
+    )
+
+    assert value == pytest.approx(expected, abs=0.02)
+
+
+def test_collinear_receptor_anchors_are_rejected(tmp_path):
+    structure = _anchor_pdb(tmp_path / "anchors.pdb")
+    text = structure.read_text().replace(
+        "   0.000  10.000   0.000", " -10.000   0.000   0.000", 1
+    )
+    structure.write_text(text)
+
+    with pytest.raises(ValueError, match="collinear"):
+        calculate_anchor_geometry(structure, [1, 2, 3, 4, 5, 6])

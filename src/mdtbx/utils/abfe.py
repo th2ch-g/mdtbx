@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from scipy.integrate import quad
 
 # GAS_CONSTANT_KJ is also re-exported for existing importers of this module.
 from ..config import GAS_CONSTANT_KJ
@@ -10,6 +11,13 @@ from ..config import GAS_CONSTANT_KJ
 ABFE_MANIFEST = "abfe_manifest.json"
 ABFE_SCHEMA_VERSION = 1
 STANDARD_VOLUME_NM3 = 1.6605390671738466
+# Dihedrals are undefined when three consecutive anchors are collinear.
+COLLINEAR_LIMITS_DEG = (20.0, 160.0)
+
+
+def _non_collinear(angles):
+    low, high = np.radians(COLLINEAR_LIMITS_DEG)
+    return ((angles > low) & (angles < high)).all(axis=0)
 
 
 def _anchor_geometry_from_frame(frame, anchors):
@@ -46,6 +54,9 @@ def _anchor_geometry_from_frame(frame, anchors):
     ]
     if distance <= 0:
         raise ValueError("Boresch anchor distance must be positive")
+    triplets = [zero_based[:3], zero_based[3:]]
+    if not _non_collinear(md.compute_angles(frame, triplets)).all():
+        raise ValueError("Three Boresch anchors on one side are nearly collinear")
     for angle in angles:
         degrees = math.degrees(angle)
         if not 45.0 <= degrees <= 135.0:
@@ -100,7 +111,9 @@ def _trajectory_anchor_statistics(trajectory, topology, anchor_sets, stride):
             [anchors[2], anchors[3], anchors[4], anchors[5]],
         )
     ]
+    side_indices = [side for a in zero_based for side in (a[:3], a[3:])]
     candidate_count = len(anchor_sets)
+    side_valid = np.ones((candidate_count, 2), dtype=bool)
     distance_sum = np.zeros(candidate_count)
     distance_square_sum = np.zeros(candidate_count)
     angle_sum = np.zeros((candidate_count, 2))
@@ -123,6 +136,9 @@ def _trajectory_anchor_statistics(trajectory, topology, anchor_sets, stride):
             chunk.n_frames,
             candidate_count,
             2,
+        )
+        side_valid &= _non_collinear(md.compute_angles(chunk, side_indices)).reshape(
+            candidate_count, 2
         )
         dihedrals = md.compute_dihedrals(chunk, dihedral_indices).reshape(
             chunk.n_frames,
@@ -162,7 +178,7 @@ def _trajectory_anchor_statistics(trajectory, topology, anchor_sets, stride):
             "angles_rad": [float(value) for value in angle_mean[index]],
             "dihedrals_rad": [float(value) for value in dihedral_mean[index]],
         }
-        if geometry["distance_nm"] <= 0:
+        if geometry["distance_nm"] <= 0 or not side_valid[index].all():
             continue
         if any(
             not 45.0 <= math.degrees(angle) <= 135.0 for angle in geometry["angles_rad"]
@@ -196,28 +212,97 @@ def calculate_trajectory_anchor_geometry(
     )
     if not results:
         raise ValueError(
-            "Boresch anchor mean angles must be between 45 and 135 degrees"
+            "Boresch anchor mean angles must be between 45 and 135 degrees and "
+            "the anchors on each side must not be collinear"
         )
     _anchors, geometry, standard_deviations, frame_count = results[0]
     return geometry, standard_deviations, frame_count
 
 
+def _minimum_image(delta, frame):
+    if frame.unitcell_vectors is None:
+        return delta
+    box = frame.unitcell_vectors[0]
+    return delta - np.round(delta @ np.linalg.inv(box)) @ box
+
+
 def _bond_graph(frame, indices, cutoff):
-    index_set = set(int(index) for index in indices)
-    graph = {index: set() for index in index_set}
-    pairs = []
-    ordered = sorted(index_set)
-    for position, atom_a in enumerate(ordered):
-        pairs.extend((atom_a, atom_b) for atom_b in ordered[position + 1 :])
-    if not pairs:
-        return graph
-    distances = frame.xyz[0]
-    for atom_a, atom_b in pairs:
-        delta = distances[atom_a] - distances[atom_b]
-        if float(np.linalg.norm(delta)) <= cutoff:
-            graph[atom_a].add(atom_b)
-            graph[atom_b].add(atom_a)
+    ordered = np.array(sorted(int(index) for index in indices))
+    xyz = frame.xyz[0][ordered]
+    graph = {int(index): set() for index in ordered}
+    for position, atom in enumerate(ordered):
+        delta = _minimum_image(xyz[position + 1 :] - xyz[position], frame)
+        neighbors = ordered[position + 1 :][np.linalg.norm(delta, axis=1) <= cutoff]
+        for neighbor in neighbors:
+            graph[int(atom)].add(int(neighbor))
+            graph[int(neighbor)].add(int(atom))
     return graph
+
+
+def _candidate_anchors(
+    frame,
+    *,
+    receptor_selection,
+    ligand_selection,
+    search_distance,
+    bond_cutoff,
+    receptor_atom_names,
+):
+    """Yield (receptor-ligand distance, anchors, geometry) for one frame."""
+    if search_distance <= 0 or bond_cutoff <= 0:
+        raise ValueError("Anchor search distances must be positive")
+    topology = frame.topology
+    heavy = set(topology.select("not element H").tolist())
+    receptor = heavy & set(topology.select(receptor_selection).tolist())
+    receptor = {
+        index for index in receptor if topology.atom(index).name in receptor_atom_names
+    }
+    ligand = heavy & set(topology.select(ligand_selection).tolist())
+    if not receptor or not ligand:
+        raise ValueError("Receptor or ligand anchor selection is empty")
+    if receptor & ligand:
+        raise ValueError("Receptor and ligand selections overlap")
+
+    receptor_graph = _bond_graph(frame, receptor, bond_cutoff)
+    ligand_graph = _bond_graph(frame, ligand, bond_cutoff)
+    xyz = frame.xyz[0]
+    ligand_atoms = np.array(sorted(ligand))
+    found = False
+    for receptor_3 in sorted(receptor):
+        delta = _minimum_image(xyz[ligand_atoms] - xyz[receptor_3], frame)
+        distances = np.linalg.norm(delta, axis=1)
+        for ligand_1, distance in zip(ligand_atoms.tolist(), distances.tolist()):
+            if distance > search_distance:
+                continue
+            receptor_paths = [
+                (receptor_1, receptor_2)
+                for receptor_2 in sorted(receptor_graph[receptor_3])
+                for receptor_1 in sorted(receptor_graph[receptor_2] - {receptor_3})
+            ]
+            ligand_paths = [
+                (ligand_2, ligand_3)
+                for ligand_2 in sorted(ligand_graph[ligand_1])
+                for ligand_3 in sorted(ligand_graph[ligand_2] - {ligand_1})
+            ]
+            for receptor_1, receptor_2 in receptor_paths:
+                for ligand_2, ligand_3 in ligand_paths:
+                    atoms = (
+                        receptor_1,
+                        receptor_2,
+                        receptor_3,
+                        ligand_1,
+                        ligand_2,
+                        ligand_3,
+                    )
+                    anchors = [atom + 1 for atom in atoms]
+                    try:
+                        geometry = _anchor_geometry_from_frame(frame, anchors)
+                    except ValueError:
+                        continue
+                    found = True
+                    yield distance, anchors, geometry
+    if not found:
+        raise ValueError("Could not identify a valid Boresch anchor set")
 
 
 def select_boresch_anchors(
@@ -231,60 +316,21 @@ def select_boresch_anchors(
 ):
     import mdtraj as md
 
-    if search_distance <= 0 or bond_cutoff <= 0:
-        raise ValueError("Anchor search distances must be positive")
-    frame = md.load(str(structure))
-    topology = frame.topology
-    receptor = set(int(index) for index in topology.select(receptor_selection))
-    ligand = set(int(index) for index in topology.select(ligand_selection))
-    heavy = set(int(index) for index in topology.select("not element H"))
-    receptor &= heavy
-    ligand &= heavy
-    receptor = {
-        index for index in receptor if topology.atom(index).name in receptor_atom_names
-    }
-    if not receptor or not ligand:
-        raise ValueError("Receptor or ligand anchor selection is empty")
-    if receptor & ligand:
-        raise ValueError("Receptor and ligand selections overlap")
+    def score(candidate):
+        distance, _anchors, geometry = candidate
+        return distance + sum(abs(math.cos(angle)) for angle in geometry["angles_rad"])
 
-    receptor_graph = _bond_graph(frame, receptor, bond_cutoff)
-    ligand_graph = _bond_graph(frame, ligand, bond_cutoff)
-    candidates = []
-    xyz = frame.xyz[0]
-    for receptor_3 in receptor:
-        for ligand_1 in ligand:
-            distance = float(np.linalg.norm(xyz[receptor_3] - xyz[ligand_1]))
-            if distance > search_distance:
-                continue
-            for receptor_2 in receptor_graph[receptor_3]:
-                for receptor_1 in receptor_graph[receptor_2] - {receptor_3}:
-                    for ligand_2 in ligand_graph[ligand_1]:
-                        for ligand_3 in ligand_graph[ligand_2] - {ligand_1}:
-                            anchors = [
-                                receptor_1 + 1,
-                                receptor_2 + 1,
-                                receptor_3 + 1,
-                                ligand_1 + 1,
-                                ligand_2 + 1,
-                                ligand_3 + 1,
-                            ]
-                            try:
-                                geometry = _anchor_geometry_from_frame(
-                                    frame,
-                                    anchors,
-                                )
-                            except ValueError:
-                                continue
-                            angular_score = sum(
-                                abs(math.cos(angle)) for angle in geometry["angles_rad"]
-                            )
-                            candidates.append(
-                                (distance + angular_score, anchors, geometry)
-                            )
-    if not candidates:
-        raise ValueError("Could not identify a valid Boresch anchor set")
-    _score, anchors, geometry = min(candidates, key=lambda item: item[0])
+    _distance, anchors, geometry = min(
+        _candidate_anchors(
+            md.load(str(structure)),
+            receptor_selection=receptor_selection,
+            ligand_selection=ligand_selection,
+            search_distance=search_distance,
+            bond_cutoff=bond_cutoff,
+            receptor_atom_names=receptor_atom_names,
+        ),
+        key=score,
+    )
     return anchors, geometry
 
 
@@ -302,60 +348,24 @@ def select_trajectory_boresch_anchors(
     bond_cutoff=0.22,
     receptor_atom_names=("CB", "CA", "C", "N", "O"),
 ):
-    if search_distance <= 0 or bond_cutoff <= 0:
-        raise ValueError("Anchor search distances must be positive")
     for value in (distance_spring, angle_spring, dihedral_spring):
         if value <= 0:
             raise ValueError("Boresch spring constants must be positive")
-    chunks = _trajectory_chunks(trajectory, topology, stride)
     try:
-        first_frame = next(chunks)[0]
+        first_frame = next(_trajectory_chunks(trajectory, topology, stride))[0]
     except StopIteration as error:
         raise ValueError("Anchor trajectory contains no sampled frames") from error
-
-    frame_topology = first_frame.topology
-    receptor = set(int(index) for index in frame_topology.select(receptor_selection))
-    ligand = set(int(index) for index in frame_topology.select(ligand_selection))
-    heavy = set(int(index) for index in frame_topology.select("not element H"))
-    receptor &= heavy
-    ligand &= heavy
-    receptor = {
-        index
-        for index in receptor
-        if frame_topology.atom(index).name in receptor_atom_names
-    }
-    if not receptor or not ligand:
-        raise ValueError("Receptor or ligand anchor selection is empty")
-    if receptor & ligand:
-        raise ValueError("Receptor and ligand selections overlap")
-    receptor_graph = _bond_graph(first_frame, receptor, bond_cutoff)
-    ligand_graph = _bond_graph(first_frame, ligand, bond_cutoff)
-    candidates = []
-    xyz = first_frame.xyz[0]
-    for receptor_3 in receptor:
-        for ligand_1 in ligand:
-            if float(np.linalg.norm(xyz[receptor_3] - xyz[ligand_1])) > search_distance:
-                continue
-            for receptor_2 in receptor_graph[receptor_3]:
-                for receptor_1 in receptor_graph[receptor_2] - {receptor_3}:
-                    for ligand_2 in ligand_graph[ligand_1]:
-                        for ligand_3 in ligand_graph[ligand_2] - {ligand_1}:
-                            anchors = [
-                                receptor_1 + 1,
-                                receptor_2 + 1,
-                                receptor_3 + 1,
-                                ligand_1 + 1,
-                                ligand_2 + 1,
-                                ligand_3 + 1,
-                            ]
-                            try:
-                                _anchor_geometry_from_frame(first_frame, anchors)
-                            except ValueError:
-                                continue
-                            candidates.append(anchors)
-    candidates = [list(anchors) for anchors in dict.fromkeys(map(tuple, candidates))]
-    if not candidates:
-        raise ValueError("Could not identify a valid Boresch anchor set")
+    candidates = [
+        anchors
+        for _distance, anchors, _geometry in _candidate_anchors(
+            first_frame,
+            receptor_selection=receptor_selection,
+            ligand_selection=ligand_selection,
+            search_distance=search_distance,
+            bond_cutoff=bond_cutoff,
+            receptor_atom_names=receptor_atom_names,
+        )
+    ]
 
     stable_candidates = []
     for anchors, geometry, deviations, frame_count in _trajectory_anchor_statistics(
@@ -460,16 +470,27 @@ def boresch_standard_state_correction(
     if distance <= 0 or sine_product <= 0:
         raise ValueError("Invalid Boresch reference geometry")
     rt = GAS_CONSTANT_KJ * temperature
-    log_term = (
-        math.log(8.0 * math.pi**2 * STANDARD_VOLUME_NM3 / symmetry_number)
-        + 0.5 * math.log(distance_spring)
-        + math.log(angle_spring)
-        + 1.5 * math.log(dihedral_spring)
-        - 2.0 * math.log(distance)
-        - math.log(sine_product)
-        - 3.0 * math.log(2.0 * math.pi * rt)
+
+    def integral(weight, center, spring, low, high):
+        width = 10.0 * math.sqrt(rt / spring)
+        value, _error = quad(
+            lambda x: weight(x) * math.exp(-0.5 * spring * (x - center) ** 2 / rt),
+            max(low, center - width),
+            min(high, center + width),
+            points=[center],
+        )
+        return value
+
+    configuration = integral(lambda r: r * r, distance, distance_spring, 0.0, math.inf)
+    for angle in (angle_a, angle_b):
+        configuration *= integral(math.sin, angle, angle_spring, 0.0, math.pi)
+    # Harmonic dihedral restraints are periodic about their reference.
+    configuration *= (
+        integral(lambda _x: 1.0, 0.0, dihedral_spring, -math.pi, math.pi) ** 3
     )
-    return rt * log_term
+    return rt * math.log(
+        8.0 * math.pi**2 * STANDARD_VOLUME_NM3 / symmetry_number / configuration
+    )
 
 
 def load_abfe_manifest(path):

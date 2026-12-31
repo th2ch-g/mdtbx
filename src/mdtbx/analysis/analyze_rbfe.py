@@ -61,6 +61,8 @@ def calculate(
 ):
     if temperature <= 0 or not math.isfinite(temperature):
         raise ValueError("Temperature must be positive")
+    if not all(math.isfinite(v) for v in (ki_a, ki_a_error, ki_b, ki_b_error)):
+        raise ValueError("Ki values and errors must be finite")
     if ki_a <= 0 or ki_b <= 0:
         raise ValueError("Ki values must be positive")
     if ki_a_error < 0 or ki_b_error < 0:
@@ -91,6 +93,14 @@ def run(args):
     solvent_path, solvent_data, solvent_delta_g, solvent_uncertainty = _result(
         args.solvent
     )
+    for label, data in (("complex", complex_data), ("solvent", solvent_data)):
+        recorded = data.get("temperature_k")
+        if recorded is None:
+            raise ValueError(f"The {label} result does not record its temperature")
+        if not math.isclose(float(recorded), args.temperature, abs_tol=0.01):
+            raise ValueError(
+                f"The {label} leg was run at {recorded} K, not {args.temperature} K"
+            )
     values = calculate(
         complex_delta_g,
         complex_uncertainty,
@@ -133,7 +143,7 @@ def run(args):
     }
     output_path = Path(args.output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(output, indent=2) + "\n")
+    output_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
     tsv_path = output_path.with_suffix(".tsv")
     columns = [
         "direction",

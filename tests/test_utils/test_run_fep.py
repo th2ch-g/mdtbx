@@ -87,7 +87,7 @@ def test_multidir_uses_one_mdrun_invocation(tmp_path, monkeypatch):
 
     assert len(calls) == 1
     command = calls[0][0]
-    assert command[:3] == ["gmx", "mdrun", "-multidir"]
+    assert command[:6] == ["mpirun", "-np", "3", "gmx", "mdrun", "-multidir"]
     assert "-replex" in command
     assert command[command.index("-replex") + 1] == "100"
 

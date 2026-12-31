@@ -193,7 +193,7 @@ def run(args):
         Path(args.output).expanduser() if args.output else base / "abfe_result.json"
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(output, indent=2) + "\n")
+    output_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
     text_path = output_path.with_suffix(".txt")
     lines = [
         f"{item['name']} {item['value_kj_mol']:.6f} {item['uncertainty_kj_mol']:.6f}"

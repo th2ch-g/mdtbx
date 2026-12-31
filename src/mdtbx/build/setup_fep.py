@@ -9,6 +9,7 @@ from ..utils.fep import (
     build_lambda_schedule,
     format_lambdas,
     render_fep_mdp,
+    round_schedule,
     soft_core_mdp_settings,
 )
 from ..utils.fep_schedule import load_optimized_schedule
@@ -197,7 +198,7 @@ def _fep_settings(args, schedule, state):
         "separate-dhdl-file": "yes",
         "nstdhdl": args.nstdhdl,
     }
-    if "fep" in schedule:
+    if args.mode == "transform":
         settings["fep-lambdas"] = format_lambdas(schedule["fep"])
         settings.update(soft_core_mdp_settings(coulomb=True))
         return settings
@@ -289,6 +290,7 @@ def run(args):
             coul_lambdas=args.coul_lambdas,
             vdw_lambdas=args.vdw_lambdas,
         )
+    schedule = round_schedule(schedule)
     window_count = len(next(iter(schedule.values())))
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):

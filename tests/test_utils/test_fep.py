@@ -129,3 +129,16 @@ def test_load_fep_manifest_rejects_unsafe_window_path(tmp_path):
 
     with pytest.raises(ValueError, match="invalid window"):
         load_fep_manifest(tmp_path)
+
+
+def test_time_dependent_lambda_settings_are_removed():
+    from mdtbx.utils.fep import render_fep_mdp
+
+    text = render_fep_mdp(
+        "delta_lambda = 1e-5\ninit-lambda = 0\ndt = 0.002\n",
+        {"init-lambda-state": 3},
+    )
+
+    assert "delta" not in text
+    assert "init-lambda " not in text
+    assert "dt = 0.002" in text

@@ -74,7 +74,7 @@ def test_rerun_energy_invalidates_cache_after_trajectory_update(tmp_path, monkey
     def fake_run(command, cwd=None, **_kwargs):
         calls.append(command)
         if command[1] == "energy":
-            Path(cwd, "potential.xvg").write_text("0 2\n")
+            Path(cwd, command[command.index("-o") + 1]).write_text("0 2\n")
 
     monkeypatch.setattr(analyze_fep_rest, "run_cmd", fake_run)
     args = type(
@@ -97,7 +97,7 @@ def test_rerun_energy_sets_openmp_threads(tmp_path, monkeypatch):
         if command[1] == "mdrun":
             Path(cwd, "rerun.trr").write_text("temporary trajectory")
         elif command[1] == "energy":
-            Path(cwd, "potential.xvg").write_text("0 1\n")
+            Path(cwd, command[command.index("-o") + 1]).write_text("0 1\n")
 
     monkeypatch.setattr(analyze_fep_rest, "run_cmd", fake_run)
     args = type(
@@ -170,3 +170,63 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
     assert len(rerun_calls) == 4
     assert len(bar_calls) == 4
     assert len(output["convergence"]["block_estimates"]) == 2
+
+
+def _harmonic_samples(tmp_path, repeat=1):
+    """Two harmonic states with k=1 and k=4 kT, so Delta F = ln(4)/2 kT."""
+    import numpy as np
+
+    from mdtbx.config import GAS_CONSTANT_KJ
+
+    rt = GAS_CONSTANT_KJ * 300.0
+    rng = np.random.default_rng(1)
+    paths = {}
+    for state, spring in enumerate((1.0, 4.0)):
+        x = np.repeat(rng.normal(0.0, spring**-0.5, 4000), repeat)
+        for target, target_spring in enumerate((1.0, 4.0)):
+            paths[(state, target)] = _energy(
+                tmp_path / f"{state}{target}.xvg", rt * 0.5 * target_spring * x**2
+            )
+    return paths, rt
+
+
+def test_bar_matches_the_analytic_harmonic_free_energy(tmp_path):
+    import math
+
+    paths, rt = _harmonic_samples(tmp_path)
+
+    _pairs, total, error = analyze_fep_rest._calculate_bar(
+        paths, 2, 300.0, 0.0, None, 1
+    )
+
+    assert 0.0 < error < 0.1
+    assert abs(total - rt * math.log(4.0) / 2) < 4 * error
+
+
+def test_repeated_samples_do_not_shrink_the_bar_uncertainty(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    errors = [
+        analyze_fep_rest._calculate_bar(
+            _harmonic_samples(tmp_path / name, repeat)[0], 2, 300.0, 0.0, None, 1
+        )[2]
+        for name, repeat in (("a", 1), ("b", 20))
+    ]
+
+    assert errors[1] == pytest.approx(errors[0], rel=0.3)
+
+
+def test_disjoint_states_are_rejected(tmp_path):
+    zero = _energy(tmp_path / "zero.xvg", [0.0] * 3)
+    high = _energy(tmp_path / "high.xvg", [1000.0] * 3)
+    paths = {(0, 0): zero, (0, 1): high, (1, 1): zero, (1, 0): high}
+
+    with pytest.raises(ValueError, match="overlap"):
+        analyze_fep_rest._calculate_bar(paths, 2, 300.0, 0.0, None, 1)
+
+
+def test_non_finite_energies_are_rejected(tmp_path):
+    path = _energy(tmp_path / "nan.xvg", [1.0, float("nan"), 3.0])
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        analyze_fep_rest._parse_energy_xvg(path)

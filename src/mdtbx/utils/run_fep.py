@@ -145,7 +145,8 @@ def _runtime_options(args, *, external_mpi=False):
 
 def _mpi_prefix(args, *, is_fep_rest, window_count, multidir):
     template = getattr(args, "mpi_launcher", None)
-    if template is None and not is_fep_rest:
+    # GROMACS supports -multidir only with an external MPI library.
+    if template is None and not is_fep_rest and not multidir:
         return []
     if template is None:
         template = "mpirun -np {ntmpi}"

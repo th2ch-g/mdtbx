@@ -8,7 +8,11 @@ KJ_TO_KCAL = 1.0 / 4.184
 
 FEP_MDP_KEYS = {
     "free-energy",
+    "init-lambda",
     "init-lambda-state",
+    "init-lambda-weights",
+    "delta-lambda",
+    "temperature-lambdas",
     "fep-lambdas",
     "coul-lambdas",
     "vdw-lambdas",
@@ -170,6 +174,10 @@ def build_lambda_schedule(
         vdw = _validate_lambdas(vdw_lambdas, "vdw lambdas")
         if len(coul) != len(vdw):
             raise ValueError("coul and vdw lambda lists must have the same length")
+        if any(c < 1.0 and v > 0.0 for c, v in zip(coul, vdw)):
+            raise ValueError(
+                "Charges must be removed (coul = 1) before vdw lambdas increase"
+            )
         return {"coul": coul, "vdw": vdw}
 
     coul_stage = _linspace(coul_windows)
@@ -178,6 +186,18 @@ def build_lambda_schedule(
         "coul": coul_stage + [1.0] * (vdw_windows - 1),
         "vdw": [0.0] * (coul_windows - 1) + vdw_stage,
     }
+
+
+def round_schedule(schedule):
+    """Apply the MDP precision so that the manifest matches the simulated states."""
+    rounded = {
+        name: [round(float(value), 6) for value in values]
+        for name, values in schedule.items()
+    }
+    states = list(zip(*rounded.values()))
+    if len(set(states)) != len(states):
+        raise ValueError("Lambda schedule contains duplicate states")
+    return rounded
 
 
 def format_lambdas(values):

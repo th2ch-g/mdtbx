@@ -38,7 +38,17 @@ def convergence_ranges(paths, begin, end, block_count):
         effective_begin + (effective_end - effective_begin) * index / block_count
         for index in range(block_count + 1)
     ]
-    blocks = list(zip(edges, edges[1:]))
+    # gmx bar includes both ends, so stop short of the next block's first sample.
+    spacing = min(
+        following - current
+        for values in samples
+        for current, following in zip(values, values[1:])
+        if following > current
+    )
+    blocks = [
+        (left, right if right == edges[-1] else right - 0.01 * spacing)
+        for left, right in zip(edges, edges[1:])
+    ]
     for block_begin, block_end in blocks:
         for values in samples:
             count = sum(block_begin <= value <= block_end for value in values)
