@@ -4,7 +4,7 @@ from pymol import cmd, editor
 
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
-from .pdb_caps import normalize_methyl_hydrogen_names
+from .pdb_caps import repair_caps
 
 LOGGER = generate_logger(__name__)
 
@@ -46,13 +46,5 @@ def run(args):
         cmd.set("retain_order", 0)
         cmd.sort()
         cmd.save(f"{args.output_prefix}.pdb")
-
-    with open(f"{args.output_prefix}.pdb") as ref:
-        lines = [
-            normalize_methyl_hydrogen_names(line) if "ACE" in line else line
-            for line in ref
-        ]
-
-    with open(f"{args.output_prefix}.pdb", "w") as f:
-        f.writelines(lines)
+    repair_caps(f"{args.output_prefix}.pdb")
     return {"outputs": [f"{args.output_prefix}.pdb"]}

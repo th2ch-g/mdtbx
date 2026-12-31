@@ -7,6 +7,7 @@
 import argparse
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,8 +26,9 @@ DEFAULT_DIELECTRIC = 78.44
 
 # 3D-RISM input template for sander.
 SANDER_RISM_INPUT_TEMPLATE = """\
+Single-point 3D-RISM
 &cntrl
-  ntx=1, nstlim=0, irism=1,
+  ntx=1, nstlim=0, irism=1, ntb=0, cut=999.0,
 /
 &rism
   closure='{closure}',
@@ -193,7 +195,8 @@ def add_subcmd(subparsers):
     parser.add_argument(
         "--use-sander",
         action="store_true",
-        help="Use sander interface instead of rism3d.snglpnt",
+        help="Use sander instead of rism3d.snglpnt (the sander from conda-forge "
+        "AmberTools crashes while printing its RISM settings)",
     )
 
     parser.add_argument(
@@ -607,7 +610,7 @@ def _find_oxygen_dx(workdir, prmtop_stem, closure):
     candidates = [
         path
         for path in workpath.glob("*.dx")
-        if ".o." in path.name.lower()
+        if re.search(r"\.o\.\d+\.dx$", path.name.lower())
         and not any(kind in path.name.lower().split(".") for kind in excluded_kinds)
     ]
     if not candidates:

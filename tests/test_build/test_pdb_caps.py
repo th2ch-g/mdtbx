@@ -1,6 +1,6 @@
 import pytest
 
-from mdtbx.build.pdb_caps import normalize_methyl_hydrogen_names
+from mdtbx.build.pdb_caps import normalize_methyl_hydrogen_names, repair_caps
 
 
 @pytest.mark.parametrize(
@@ -51,3 +51,27 @@ cmd.save("in.pdb", "target")
         if line.startswith("ATOM") or line.startswith("HETATM")
     }
     assert {("ACE", "C"), ("ACE", "H1"), ("NME", "N"), ("NME", "C")} <= names
+
+
+def test_ter_records_separate_chains_but_not_caps(tmp_path):
+    path = tmp_path / "capped.pdb"
+    path.write_text(
+        "ATOM      1  C   ACE A   0\nTER\nATOM      2  CA  ALA A   1\nTER\n"
+        "ATOM      3  N   NME A   2\nATOM      4  CH3 NME A   2\n"
+        "ATOM      5  C   ACE B   0\nATOM      6  CA  ALA B   1\nTER\nEND\n"
+    )
+
+    repair_caps(path)
+
+    records = [line.split()[:4] for line in path.read_text().splitlines()]
+    assert [r[0] if len(r) == 1 else r[3] for r in records] == [
+        "ACE",
+        "ALA",
+        "NME",
+        "NME",
+        "TER",
+        "ACE",
+        "ALA",
+        "TER",
+        "END",
+    ]

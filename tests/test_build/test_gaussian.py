@@ -99,3 +99,22 @@ def test_run_gaussian_uses_file_streams(monkeypatch, tmp_path):
 
     assert captured == {"command": ["g16", "-p"], "input": b"input"}
     assert output_path.read_bytes() == b"output"
+
+
+def test_numeric_title_is_not_the_charge_line(tmp_path):
+    from mdtbx.build.gaussian import configure_gaussian_input
+
+    path = tmp_path / "numeric.gjf"
+    path.write_text("!\n# route\n\n1 2\n\n0 1\nC 0.0 0.0 0.0\n\n")
+
+    configure_gaussian_input(
+        path,
+        checkpoint="a.chk",
+        memory_gb=1,
+        threads=1,
+        route="# HF",
+        charge=-1,
+        multiplicity=3,
+    )
+
+    assert path.read_text().endswith("\n1 2\n\n-1 3\nC 0.0 0.0 0.0\n\n")

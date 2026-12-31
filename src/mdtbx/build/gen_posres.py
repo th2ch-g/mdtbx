@@ -58,6 +58,11 @@ def run(args):
     force_const = const + "_FC"
     all_moleculetypes = parser.get_all_moleculetypes()
     LOGGER.info(f"all_moleculetypes: {all_moleculetypes}")
+    if parser.external_moleculetypes:
+        LOGGER.warning(
+            "Molecules defined in included files are not selected: %s",
+            ", ".join(parser.external_moleculetypes),
+        )
     pad_count = 0
     restrained = {}
     outputs = []
@@ -108,4 +113,5 @@ def run(args):
         "define": const,
         "force_constant_define": force_const,
         "restrained_atoms_per_moleculetype": restrained,
+        "unselectable_moleculetypes": parser.external_moleculetypes,
     }

@@ -2,16 +2,15 @@
 
 import argparse
 import json
-import re
 import shutil
 from pathlib import Path
 
 import numpy as np
 
 from ..logger import generate_logger
+from ..utils.parse_top import INCLUDE, definition_end, section_name
 
 LOGGER = generate_logger(__name__)
-_INCLUDE = re.compile(r'^\s*#include\s+"([^"]+)"')
 
 
 def add_subcmd(subparsers):
@@ -31,17 +30,10 @@ def add_subcmd(subparsers):
     parser.set_defaults(func=run)
 
 
-def _section_name(line):
-    code = line.partition(";")[0].strip()
-    if code.startswith("[") and code.endswith("]"):
-        return code.strip("[] ").lower()
-    return None
-
-
 def _molecule_type(path):
     section = None
     for raw in Path(path).read_text().splitlines():
-        name = _section_name(raw)
+        name = section_name(raw)
         if name is not None:
             section = name
             continue
@@ -51,35 +43,11 @@ def _molecule_type(path):
     raise ValueError(f"No [ moleculetype ] found in {path}")
 
 
-def _definition_end(lines, start, source_dir):
-    """Find where a molecule definition ends, keeping unrelated includes."""
-    conditionals = []
-    for index in range(start + 1, len(lines)):
-        directive = lines[index].split(maxsplit=1)[:1]
-        if directive and directive[0] in {"#if", "#ifdef", "#ifndef"}:
-            conditionals.append(index)
-        elif directive == ["#endif"] and conditionals:
-            conditionals.pop()
-        ends = _section_name(lines[index]) in {"moleculetype", "system"}
-        match = _INCLUDE.match(lines[index])
-        if match:
-            included = source_dir / match.group(1)
-            ends = (
-                "moleculetype"
-                in {_section_name(line) for line in included.read_text().splitlines()}
-                if included.is_file()
-                else not conditionals
-            )
-        if ends:
-            return conditionals[0] if conditionals else index
-    return len(lines)
-
-
 def _replace_molecule_topology(text, old_name, hybrid_name, source_dir=Path()):
     lines = text.splitlines(keepends=True)
     starts = []
     for index, line in enumerate(lines):
-        if _section_name(line) != "moleculetype":
+        if section_name(line) != "moleculetype":
             continue
         for entry in lines[index + 1 :]:
             code = entry.partition(";")[0].strip()
@@ -90,13 +58,13 @@ def _replace_molecule_topology(text, old_name, hybrid_name, source_dir=Path()):
     if len(matches) != 1:
         raise ValueError(f"Expected one ligand moleculetype named {old_name}")
     start = matches[0][0]
-    end = _definition_end(lines, start, source_dir)
+    end = definition_end(lines, start, source_dir)
     lines[start:end] = ['#include "hybrid.itp"\n\n']
 
     first_molecule_definition = next(
         index
         for index, line in enumerate(lines)
-        if _section_name(line) == "moleculetype"
+        if section_name(line) == "moleculetype"
         or line.strip() == '#include "hybrid.itp"'
     )
     lines.insert(
@@ -107,7 +75,7 @@ def _replace_molecule_topology(text, old_name, hybrid_name, source_dir=Path()):
     section = None
     replacements = 0
     for index, line in enumerate(lines):
-        name = _section_name(line)
+        name = section_name(line)
         if name is not None:
             section = name
             continue
@@ -232,7 +200,7 @@ def _itp_order(atoms, topology):
     names = []
     section = None
     for raw in Path(topology).read_text().splitlines():
-        name = _section_name(raw)
+        name = section_name(raw)
         if name is not None:
             section = name
             continue
@@ -294,7 +262,7 @@ def _replace_gro(path, hybrid_structure, resname, hybrid_topology=None):
 def _copy_includes(text, source_dir, outdir, _seen=None):
     seen = set() if _seen is None else _seen
     for line in text.splitlines():
-        match = _INCLUDE.match(line)
+        match = INCLUDE.match(line)
         if not match:
             continue
         relative = Path(match.group(1))

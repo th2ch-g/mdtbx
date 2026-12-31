@@ -49,6 +49,11 @@ def run(args):
     parser = GromacsTopologyParser(args.topology)
 
     all_moleculetypes = parser.get_all_moleculetypes()
+    if parser.external_moleculetypes:
+        LOGGER.warning(
+            "Molecules defined in included files are not selected: %s",
+            ", ".join(parser.external_moleculetypes),
+        )
     selected_atoms: list[dict[str, str | int]] = []
 
     for moleculetype in all_moleculetypes:
@@ -93,4 +98,8 @@ def run(args):
         f.writelines(lines)
 
     LOGGER.info("Updated %d selected atoms in %s", updated_count, output_path)
-    return {"outputs": [str(output_path)], "updated_atoms": updated_count}
+    return {
+        "outputs": [str(output_path)],
+        "updated_atoms": updated_count,
+        "unselectable_moleculetypes": parser.external_moleculetypes,
+    }

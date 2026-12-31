@@ -35,6 +35,10 @@ PROTEIN_RESNAMES: set[str] = {
     "HIE",
     "HIP",
     "LYN",
+    # Terminal caps.
+    "ACE",
+    "NME",
+    "NHE",
 }
 
 WATER_RESNAMES: set[str] = {"HOH", "WAT", "SOL"}
@@ -54,6 +58,16 @@ ION_NAMES: set[str] = {
     "ZN2+",
     "CA",
     "CA2+",
+    "LI+",
+    "RB+",
+    "CS+",
+    "F-",
+    "BR-",
+    "I-",
+    "SOD",
+    "CLA",
+    "POT",
+    "CAL",
 }
 
 
@@ -201,10 +215,10 @@ class Ion(SelectionNode):
         normalized_name = name.upper() if isinstance(name, str) else None
         if normalized_resname in ION_NAMES:
             return True
-        # Fall back to the atom name only when the residue is not a known protein
-        # residue, so a protein alpha-carbon (name "CA") is not misread as calcium.
-        return (
-            normalized_name in ION_NAMES and normalized_resname not in PROTEIN_RESNAMES
+        # Atom names are ambiguous: "CA" is also an alpha-carbon and "CL" a
+        # ligand chlorine, so use them only when the residue says nothing else.
+        return normalized_resname in {None, "ION", "IONS"} and (
+            normalized_name in ION_NAMES
         )
 
 
@@ -227,6 +241,20 @@ class ParseError(ValueError):
 
 
 FORBIDDEN_IDENTIFIERS = {"and", "or", "not", "to", "moleculetype"}
+# Keywords are lowercase, so uppercase atom and residue names stay valid.
+SELECTION_KEYWORDS = {
+    "all",
+    "protein",
+    "water",
+    "ion",
+    "backbone",
+    "sidechain",
+    "chain",
+    "resname",
+    "resid",
+    "index",
+    "name",
+}
 
 
 class SelectionParser:
@@ -304,7 +332,10 @@ class SelectionParser:
 
     def _parse_identifier(self) -> str:
         identifier = self._parse_alphanumeric1()
-        if identifier.lower() in FORBIDDEN_IDENTIFIERS:
+        if (
+            identifier.lower() in FORBIDDEN_IDENTIFIERS
+            or identifier in SELECTION_KEYWORDS
+        ):
             raise ParseError(
                 f"Identifier cannot be a reserved keyword: '{identifier}' at position {self.pos - len(identifier)}"
             )

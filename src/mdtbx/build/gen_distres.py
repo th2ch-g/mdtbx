@@ -197,7 +197,10 @@ def run(args):
         f.write("[ intermolecular_interactions ]\n")
         f.write("[ distance_restraints ]\n")
         f.write(
-            ";   i     j ? label      funct         lo        up1        up2     weight\n"
+            f"; Needs 'disre = simple'; force constant = {force_const} * disre-fc\n"
+        )
+        f.write(
+            ";   i     j type label   type'         lo        up1        up2        fac\n"
         )
         restraints = zip(
             target_atom_indices1,
@@ -222,4 +225,7 @@ def run(args):
     return {
         "outputs": [str(output_path), str(topology_path)],
         "restraints": len(target_atom_indices1),
+        "define": const,
+        "force_factor_define": force_const,
+        "required_mdp": {"disre": "simple"},
     }

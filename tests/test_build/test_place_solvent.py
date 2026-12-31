@@ -273,3 +273,17 @@ def test_run_rejects_non_positive_numeric_option_before_creating_workdir(
 
     with pytest.raises(ValueError, match="--temperature"):
         place_solvent.run(args)
+
+
+def test_oxygen_grid_is_found_when_the_prefix_contains_the_site_name(tmp_path):
+    for name in ("x.o.kh.H1.0.dx", "x.o.kh.O.0.dx"):
+        (tmp_path / name).touch()
+
+    assert place_solvent._find_oxygen_dx(tmp_path, "x.o", "kh").name == "x.o.kh.O.0.dx"
+
+
+def test_sander_input_starts_with_a_title_line():
+    first, second = place_solvent.SANDER_RISM_INPUT_TEMPLATE.splitlines()[:2]
+
+    assert not first.lstrip().startswith("&")
+    assert second == "&cntrl"

@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from mdtbx.build.find_bond import _tleap_residue_numbers
+from mdtbx.build.find_bond import _select_bonds, _tleap_residue_numbers
 
 
 def test_tleap_residue_numbers_are_sequential_across_chains():
@@ -58,3 +58,13 @@ def test_disulfides_become_cyx_without_thiol_hydrogens(tmp_path):
     assert not [a for a in atoms if a[0] in "AB" and a[2] == "HG"]
     assert ("C", "CYS", "HG") in atoms
     assert (tmp_path / "bond.txt").read_text() == "bond SYS.1.SG SYS.2.SG"
+
+
+def test_bonds_prefer_the_shortest_distance_and_skip_one_residue():
+    def atom(residue, x):
+        return {"residue": residue, "resn": "CYS", "name": "SG", "xyz": (x, 0.0, 0.0)}
+
+    atoms = {1: atom(1, 0.0), 2: atom(2, 2.9), 3: atom(3, 4.9), 4: atom(3, 5.1)}
+    pairs = [(("m", a), ("m", b)) for a, b in [(1, 2), (2, 3), (2, 4), (3, 4)]]
+
+    assert _select_bonds(pairs, atoms) == [(2, 3)]

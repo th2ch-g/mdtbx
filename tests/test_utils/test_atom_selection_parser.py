@@ -388,3 +388,26 @@ class TestParseErrors:
     def test_reverse_range_reports_the_range_error(self):
         result = parse_selection("resid 10 to 1")
         assert result == "Range end 1 is less than start 10"
+
+
+@pytest.mark.parametrize(
+    "text", ["resname ALA name CA", "name CA resid 1", "chain A water"]
+)
+def test_missing_operator_is_an_error(text):
+    with pytest.raises(ValueError, match="Failed to parse"):
+        AtomSelector(text)
+
+
+def test_uppercase_names_that_resemble_keywords_are_valid():
+    assert AtomSelector("resname ION").eval({"resname": "ION", "name": "NA"})
+
+
+def test_ligand_atoms_are_not_ions():
+    assert not Ion().eval({"resname": "LIG", "name": "CL"})
+    assert not Ion().eval({"resname": "ACE", "name": "CA"})
+    assert Ion().eval({"resname": "ION", "name": "CL"})
+
+
+@pytest.mark.parametrize("resname", ["ACE", "NME", "NHE"])
+def test_terminal_caps_belong_to_the_protein(resname):
+    assert Protein().eval({"resname": resname, "name": "C"})

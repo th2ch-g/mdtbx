@@ -101,7 +101,7 @@ def test_repack_water_writes_packed_coordinates_back_once(tmp_path, monkeypatch)
             atoms=[types.SimpleNamespace(idx=i) for i in (5, 6, 7)],
         ),
     ]
-    original_coordinates = np.arange(24, dtype=float).reshape(8, 3)
+    original_coordinates = np.arange(24, dtype=float).reshape(8, 3) + 3.0
     packed_coordinates = original_coordinates.copy()
     packed_coordinates[2:] += 100.0
     original = _FakeStructure(original_coordinates, residues)
@@ -147,16 +147,28 @@ def test_wrap_fixed_coordinates_wraps_single_atom_ions():
     assert moved == 1
 
 
-def test_wrap_fixed_coordinates_rejects_split_bond():
-    structure = _FakeStructure([[-1.0, 1.0, 1.0], [1.0, 1.0, 1.0]])
+def test_wrap_moves_bonded_components_as_a_whole():
+    structure = _FakeStructure([[-1.5, 1.0, 1.0], [1.0, 1.0, 1.0], [5.0, 5.0, 5.0]])
     structure.bonds = [
         types.SimpleNamespace(atom1=structure.atoms[0], atom2=structure.atoms[1])
     ]
 
-    with pytest.raises(ValueError, match="split a bonded component"):
-        packmol_water._wrap_fixed_coordinates(
-            structure, [0, 1], np.asarray(structure.box[:3])
-        )
+    coordinates, moved = packmol_water._wrap_fixed_coordinates(
+        structure, [0, 1, 2], np.asarray(structure.box[:3])
+    )
+
+    np.testing.assert_allclose(coordinates[:, 0], [18.5, 21.0, 5.0])
+    assert moved == 2
+
+
+def test_periodic_images_cover_atoms_near_and_outside_the_box():
+    images = packmol_water._periodic_images(
+        np.array([[19.5, 10.0, 10.0], [21.0, 10.0, 10.0], [10.0, 10.0, 10.0]]),
+        np.array([20.0, 20.0, 20.0]),
+        2.0,
+    )
+
+    assert sorted(images[:, 0]) == pytest.approx([-0.5, 1.0])
 
 
 def test_align_coordinates_to_reference_removes_uniform_box_shift():

@@ -142,3 +142,27 @@ class TestGenPosresRun:
             run(self._make_args(top_copy, tmp_path / "posres", "resname ZZZ"))
 
         assert top_copy.read_text() == before
+
+
+def test_restraints_stay_with_their_molecule_before_a_water_include(tmp_path):
+    from mdtbx.build.gen_posres import run
+
+    topology = tmp_path / "topol.top"
+    topology.write_text(
+        '#include "ff.itp"\n[ moleculetype ]\nPRO 3\n[ atoms ]\n'
+        "1 CT 1 ALA CA 1 0.0 12.0\n"
+        '#ifdef POSRES\n#include "posre.itp"\n#endif\n'
+        '#include "ff/tip3p.itp"\n[ system ]\nt\n[ molecules ]\nPRO 1\nSOL 9\n'
+    )
+
+    result = run(
+        types.SimpleNamespace(
+            topology=str(topology),
+            selection="protein",
+            output_prefix=str(tmp_path / "bb"),
+        )
+    )
+
+    text = topology.read_text()
+    assert text.index("#endif") < text.index("bb_PRO.itp") < text.index("tip3p.itp")
+    assert result["unselectable_moleculetypes"] == ["SOL"]
