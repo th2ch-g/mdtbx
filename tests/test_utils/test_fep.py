@@ -1,7 +1,10 @@
 import json
 
+from types import SimpleNamespace
+
 import pytest
 
+from mdtbx.utils import fep
 from mdtbx.utils.fep import (
     FEP_MANIFEST,
     build_lambda_schedule,
@@ -154,3 +157,31 @@ def test_temperature_comes_from_the_mdp_unless_requested(caplog):
     with pytest.raises(ValueError, match="none"):
         resolve_temperature(["integrator = sd\n"])
     assert resolve_temperature([text], 300.0) == 300.0
+
+
+@pytest.mark.parametrize(
+    "version, vdwtype, accepted",
+    [
+        ("2024.5-conda_forge", "PME", True),
+        ("2022.5-plumed_2.10.0", "PME", True),
+        ("2025.1", "Cut-off", True),
+        ("2025.1", "PME", False),
+        ("2026.3-conda_forge", "pme ; long range", False),
+    ],
+)
+def test_releases_with_wrong_lj_pme_energies_are_refused(
+    monkeypatch, version, vdwtype, accepted
+):
+    monkeypatch.setattr(
+        fep,
+        "run_cmd",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            stdout=f"GROMACS version:     {version}\nPrecision: mixed\n"
+        ),
+    )
+    mdp = f"integrator = md\nvdwtype = {vdwtype}\n"
+    if accepted:
+        fep.require_correct_lj_pme("gmx", [mdp])
+    else:
+        with pytest.raises(ValueError, match="wrong free energies with LJ-PME"):
+            fep.require_correct_lj_pme("gmx", ["vdwtype = Cut-off", mdp])

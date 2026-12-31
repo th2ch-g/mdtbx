@@ -62,6 +62,7 @@ def _args(tmp_path):
         angle_spring=41.84,
         dihedral_spring=41.84,
         temperature=300.0,
+        dispersion="lj-pme",
         lj_pme_comb_rule="Lorentz-Berthelot",
         charge_windows=2,
         vdw_windows=2,
@@ -197,3 +198,24 @@ def test_run_rejects_several_ligand_copies(tmp_path):
 
     with pytest.raises(ValueError, match="exactly one LIG molecule, found 2"):
         setup_abfe.run(args)
+
+
+def test_dispersion_correction_replaces_lj_pme(tmp_path, monkeypatch):
+    def fake_run_cmd(command, **_kwargs):
+        output = command[command.index("-o") + 1]
+        setup_abfe.Path(output).write_text("[ System ]\n1 2 3 4 5 6\n")
+
+    monkeypatch.setattr(setup_abfe, "run_cmd", fake_run_cmd)
+    args = _args(tmp_path)
+    args.dispersion = "correction"
+    manifest = setup_abfe.run(args)
+    assert manifest["long_range_method"] == "DispCorr"
+    for name in ("complex_restrained", "complex_restraint_release", "solvent"):
+        mdp = (tmp_path / "abfe/inputs" / f"{name}.mdp").read_text()
+        settings = {
+            key.strip(): value.strip()
+            for key, _, value in (line.partition("=") for line in mdp.splitlines())
+        }
+        assert settings["vdwtype"] == "Cut-off"
+        assert settings["DispCorr"] == "EnerPres"
+        assert "lj-pme-comb-rule" not in settings

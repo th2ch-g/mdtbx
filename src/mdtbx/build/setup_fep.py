@@ -9,6 +9,7 @@ from ..utils.fep import (
     build_lambda_schedule,
     format_lambdas,
     render_fep_mdp,
+    require_correct_lj_pme,
     round_schedule,
     soft_core_mdp_settings,
 )
@@ -292,12 +293,14 @@ def run(args):
         )
     schedule = round_schedule(schedule)
     window_count = len(next(iter(schedule.values())))
+    base_mdp = mdp_path.read_text()
+    if not args.no_grompp:
+        require_correct_lj_pme(args.gmx, [base_mdp])
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):
         raise FileExistsError(f"Output directory is not empty: {outdir}")
     outdir.mkdir(parents=True, exist_ok=True)
 
-    base_mdp = mdp_path.read_text()
     windows = []
     width = max(3, len(str(window_count - 1)))
     for state in range(window_count):

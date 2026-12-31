@@ -1,8 +1,11 @@
 import json
 import math
+import re
+import subprocess
 from pathlib import Path
 
 from ..logger import generate_logger
+from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
 
@@ -131,6 +134,35 @@ def temperature_mdp_overrides(base_text, temperature):
         elif normalized_key == "gen-temp":
             overrides["gen-temp"] = f"{temperature:g}"
     return overrides
+
+
+def uses_lj_pme(mdp_text):
+    for line in mdp_text.splitlines():
+        key, _, value = line.partition(";")[0].partition("=")
+        if _normalize_mdp_key(key) == "vdwtype":
+            return value.strip().lower() == "pme"
+    return False
+
+
+def require_correct_lj_pme(gmx, mdp_texts):
+    """Refuse GROMACS releases whose LJ-PME energies are wrong with free energy.
+
+    For the same frame, 2022.5, 2023.3, and 2024.5 agree with a cut-off plus
+    dispersion correction, while every release tested from 2025.1 to 2026.3
+    differs by 47 kJ/mol or diverges.
+    """
+    if not any(uses_lj_pme(text) for text in mdp_texts):
+        return
+    output = run_cmd([gmx, "--version"], stdout=subprocess.PIPE, text=True).stdout
+    match = re.search(r"GROMACS version:\s*(\d+)(\S*)", output)
+    if match is None:
+        raise ValueError(f"Could not read the GROMACS version of {gmx}")
+    if int(match[1]) >= 2025:
+        raise ValueError(
+            f"GROMACS {match[1]}{match[2]} calculates wrong free energies with LJ-PME. "
+            "Use GROMACS 2024 or earlier, or a cut-off with DispCorr = EnerPres "
+            "(setup_abfe --dispersion correction)"
+        )
 
 
 def _linspace(count):

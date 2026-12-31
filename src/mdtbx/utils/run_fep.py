@@ -3,7 +3,7 @@ import shlex
 from pathlib import Path
 
 from ..logger import generate_logger
-from .fep import load_fep_manifest
+from .fep import load_fep_manifest, require_correct_lj_pme
 from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -196,6 +196,9 @@ def run(args):
         tpr = directory / f"{deffnm}.tpr"
         if not tpr.is_file():
             raise FileNotFoundError(f"TPR for window {index} not found: {tpr}")
+
+    mdps = [directory / f"{deffnm}.mdp" for _index, directory in selected]
+    require_correct_lj_pme(gmx, [path.read_text() for path in mdps if path.is_file()])
 
     if args.replex < 0:
         raise ValueError("--replex must be non-negative")

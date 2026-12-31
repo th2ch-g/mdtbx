@@ -14,7 +14,12 @@ from ..utils.abfe import (
     select_trajectory_boresch_anchors,
     write_anchor_index,
 )
-from ..utils.fep import render_fep_mdp, resolve_temperature, temperature_mdp_overrides
+from ..utils.fep import (
+    render_fep_mdp,
+    resolve_temperature,
+    temperature_mdp_overrides,
+    require_correct_lj_pme,
+)
 from ..utils.fep_schedule import load_optimized_schedule
 from ..utils.parse_top import molecule_blocks
 from ..utils.proc import run_cmd
@@ -108,6 +113,13 @@ def add_subcmd(subparsers):
         "--temperature",
         type=float,
         help="Temperature [K]; default: ref_t of the MDP files",
+    )
+    parser.add_argument(
+        "--dispersion",
+        choices=["lj-pme", "correction"],
+        default="lj-pme",
+        help="Long-range dispersion: LJ-PME (GROMACS 2024 or earlier; newer ones "
+        "give wrong energies) or a plain cut-off with DispCorr = EnerPres",
     )
     parser.add_argument(
         "--lj-pme-comb-rule",
@@ -229,6 +241,19 @@ def run(args):
     if args.anchors is None and not args.ligand_selection:
         raise ValueError("--anchors or --ligand-selection is required")
 
+    if args.dispersion == "lj-pme":
+        common_overrides = {
+            "vdwtype": "PME",
+            "DispCorr": "no",
+            "lj-pme-comb-rule": args.lj_pme_comb_rule,
+        }
+    else:
+        common_overrides = {
+            "vdwtype": "Cut-off",
+            "vdw-modifier": "None",
+            "DispCorr": "EnerPres",
+        }
+
     common_mdp = _existing(args.mdp, "Base MDP")
     complex_mdp = (
         _existing(args.complex_mdp, "Complex MDP") if args.complex_mdp else common_mdp
@@ -236,6 +261,8 @@ def run(args):
     solvent_mdp = (
         _existing(args.solvent_mdp, "Solvent MDP") if args.solvent_mdp else common_mdp
     )
+    if not args.no_tpr:
+        require_correct_lj_pme(args.gmx, [f"vdwtype = {common_overrides['vdwtype']}"])
     temperature = resolve_temperature(
         (complex_mdp.read_text(), solvent_mdp.read_text()), args.temperature
     )
@@ -385,11 +412,6 @@ def run(args):
         complex_index = anchor_index
     write_anchor_index(anchor_index, anchors, complex_index)
 
-    common_overrides = {
-        "vdwtype": "PME",
-        "DispCorr": "no",
-        "lj-pme-comb-rule": args.lj_pme_comb_rule,
-    }
     restrained_settings = boresch_pull_settings(
         geometry,
         distance_spring=args.distance_spring,
@@ -579,8 +601,10 @@ def run(args):
             "angle": args.angle_spring,
             "dihedral": args.dihedral_spring,
         },
-        "long_range_method": "LJ-PME",
-        "lj_pme_comb_rule": args.lj_pme_comb_rule,
+        "long_range_method": "LJ-PME" if args.dispersion == "lj-pme" else "DispCorr",
+        "lj_pme_comb_rule": (
+            args.lj_pme_comb_rule if args.dispersion == "lj-pme" else None
+        ),
         "gmx_executable": args.gmx,
         "schedule_sources": {
             name: str(path) if path else None for name, path in schedule_sources.items()

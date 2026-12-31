@@ -10,6 +10,7 @@ from ..utils.fep import (
     FEP_SCHEMA_VERSION,
     format_lambdas,
     render_fep_mdp,
+    require_correct_lj_pme,
     soft_core_mdp_settings,
     resolve_temperature,
     temperature_mdp_overrides,
@@ -325,9 +326,10 @@ def run(args):
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):
         raise FileExistsError(f"Output directory is not empty: {outdir}")
+    base_text = mdp_path.read_text()
+    require_correct_lj_pme(args.gmx, [base_text])
     outdir.mkdir(parents=True, exist_ok=True)
 
-    base_text = mdp_path.read_text()
     preprocess_mdp = outdir / "preprocess.mdp"
     preprocess_mdp.write_text(
         render_fep_mdp(
