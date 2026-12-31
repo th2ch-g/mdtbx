@@ -65,3 +65,53 @@ pymol_plugins.morph("start_conf", "end_conf", name="path", steps=3)
 print(json.dumps([round(float(cmd.get_coords("path", s)[0][0]), 3) for s in (1, 2, 3)]))
 """)
     assert json.loads(lines[-1]) == [0.0, 5.0, 10.0]
+
+
+def test_capping_one_chain_leaves_the_others_unchanged():
+    lines = _run("""
+import pymol_plugins
+cmd.fab("AS", "pep_a", chain="A")
+cmd.remove("name OXT")
+for chain in "BC":
+    cmd.pseudoatom(f"end_{chain}", name="OXT", chain=chain, resn="SER", pos=[50, 0, 0])
+pymol_plugins.addnme("chain A or chain D")
+print(json.dumps([cmd.count_atoms(s) for s in ("name OXT", "resn NME and name N")]))
+""")
+    assert json.loads(lines[-1]) == [2, 1]
+
+
+def test_renumbering_uses_elements_and_keeps_going_after_a_name_change():
+    lines = _run("""
+import pymol_plugins
+cmd.pseudoatom("lig", name="CL7", elem="Cl", pos=[0, 0, 0])
+cmd.pseudoatom("lig", name="C9", elem="C", pos=[3, 0, 0])
+pymol_plugins.rename_atomname_renumber("lig and name CL7+C9")
+names = []
+cmd.iterate("lig", "names.append(name)", space={"names": names})
+print(json.dumps(names))
+""")
+    assert json.loads(lines[-1]) == ["CL1", "C1"]
+
+
+def test_plddt_coloring_includes_exactly_one_hundred():
+    lines = _run("""
+import pymol_plugins
+cmd.pseudoatom("m", pos=[0, 0, 0], b=100.0)
+pymol_plugins.color_plddt("m")
+colors = []
+cmd.iterate("m", "colors.append(color)", space={"colors": colors})
+print(json.dumps([round(v, 2) for v in cmd.get_color_tuple(colors[0])]))
+""")
+    assert json.loads(lines[-1]) == [0.0, 0.33, 0.84]
+
+
+def test_short_arrow_points_toward_its_target():
+    lines = _run("""
+import pymol_plugins
+calls = []
+cmd.load_cgo = lambda obj, name: calls.append(obj)
+pymol_plugins.cgo_arrow([0, 0, 0], [0, 0, 0.5], radius=0.5, color="red")
+print(json.dumps(calls[0][1:7]))
+""")
+    start_z, head_z = json.loads(lines[-1])[2::3]
+    assert 0 <= head_z <= 0.5 and start_z == 0

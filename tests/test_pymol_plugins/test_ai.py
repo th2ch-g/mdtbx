@@ -1,19 +1,22 @@
-import importlib.util
+import importlib
+import sys
+import types
 from pathlib import Path
 
 import pytest
 
 
-PLUGIN_PATH = (
-    Path(__file__).resolve().parents[2] / "pymol-plugins" / "pymol_plugins" / "ai.py"
-)
+PLUGIN_DIR = Path(__file__).resolve().parents[2] / "pymol-plugins" / "pymol_plugins"
 
 
-def _load_ai_module():
-    spec = importlib.util.spec_from_file_location("ai_under_test", PLUGIN_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _load(name="ai"):
+    """Import one module without running the package's PyMOL registration."""
+    for loaded in [key for key in sys.modules if key.startswith("plugin_under_test")]:
+        del sys.modules[loaded]
+    package = types.ModuleType("plugin_under_test")
+    package.__path__ = [str(PLUGIN_DIR)]
+    sys.modules["plugin_under_test"] = package
+    return importlib.import_module(f"plugin_under_test.{name}")
 
 
 @pytest.mark.parametrize(
@@ -24,17 +27,18 @@ def _load_ai_module():
         "cmd.do('system whoami')",
         "cmd.__class__",
         "(lambda: 1)()",
+        "cmd.iterate('all', '__import__(\\'os\\').getcwd()')",
     ],
 )
 def test_validate_python_code_rejects_escape_paths(code):
-    ai = _load_ai_module()
+    ai = _load("ai_sandbox")
 
     with pytest.raises(RuntimeError):
         ai._validate_python_code(code)
 
 
 def test_execute_python_block_allows_public_cmd_calls():
-    ai = _load_ai_module()
+    ai = _load("ai_sandbox")
     calls = []
     ai.cmd.color = lambda color, selection: calls.append((color, selection))
 
@@ -55,21 +59,21 @@ def test_execute_python_block_allows_public_cmd_calls():
     ],
 )
 def test_validate_pymol_command_rejects_unsafe_commands(command):
-    ai = _load_ai_module()
+    ai = _load("ai_sandbox")
 
     with pytest.raises(RuntimeError):
         ai._validate_pymol_command(command)
 
 
 def test_validate_pymol_command_allows_registered_command():
-    ai = _load_ai_module()
+    ai = _load("ai_sandbox")
     ai.cmd.keyword = {"color": object()}
 
     ai._validate_pymol_command("color red, all")
 
 
 def test_prompt_includes_shared_cross_backend_history(tmp_path):
-    ai = _load_ai_module()
+    ai = _load()
     ai._record_ai_history(
         {
             "id": 1,
@@ -107,7 +111,7 @@ def test_prompt_includes_shared_cross_backend_history(tmp_path):
 
 
 def test_ai_history_is_session_bounded_and_clearable(capsys):
-    ai = _load_ai_module()
+    ai = _load()
     for index in range(ai.AI_HISTORY_MAX_ENTRIES + 2):
         ai._record_ai_history(
             {
@@ -132,7 +136,7 @@ def test_ai_requests_are_executed_by_one_shared_worker(monkeypatch):
     import threading
     import time
 
-    ai = _load_ai_module()
+    ai = _load()
     guard = threading.Lock()
     active = 0
     maximum_active = 0
@@ -172,7 +176,7 @@ def test_ai_requests_are_executed_by_one_shared_worker(monkeypatch):
 def test_claude_cli_has_noninteractive_tool_free_flags(monkeypatch, tmp_path):
     import subprocess
 
-    ai = _load_ai_module()
+    ai = _load("ai_backends")
     image = tmp_path / "scene.png"
     image.write_bytes(b"png")
     captured = {}
@@ -188,7 +192,7 @@ def test_claude_cli_has_noninteractive_tool_free_flags(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ai, "_run_subprocess", fake_run)
     assert ai._run_claude("prompt", image) == "color red, all"
-    assert "--bare" in captured["args"]
+    assert "--safe-mode" in captured["args"]
     assert captured["args"][captured["args"].index("--tools") + 1] == ""
     assert (
         captured["args"][captured["args"].index("--permission-mode") + 1] == "dontAsk"
@@ -198,7 +202,7 @@ def test_claude_cli_has_noninteractive_tool_free_flags(monkeypatch, tmp_path):
 def test_codex_cli_is_ephemeral_read_only_and_noninteractive(monkeypatch, tmp_path):
     import subprocess
 
-    ai = _load_ai_module()
+    ai = _load("ai_backends")
     image = tmp_path / "scene.png"
     image.write_bytes(b"png")
     captured = {}
@@ -213,5 +217,28 @@ def test_codex_cli_is_ephemeral_read_only_and_noninteractive(monkeypatch, tmp_pa
     assert ai._run_codex("prompt", image) == "color red, all"
     assert "--ephemeral" in captured["args"]
     assert captured["args"][captured["args"].index("--sandbox") + 1] == "read-only"
-    assert captured["args"][captured["args"].index("--ask-for-approval") + 1] == "never"
+    # The approval policy is an option of codex itself, not of codex exec.
+    assert captured["args"][:4] == ["codex", "--ask-for-approval", "never", "exec"]
     assert captured["cwd"] != str(tmp_path)
+
+
+def test_claude_answer_is_not_repeated():
+    backends = _load("ai_backends")
+    text = "```pymol\\ncolor red, all\\n```"
+    stream = (
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n'
+        '{"type":"result","result":"%s"}\n'
+    ) % (text, text)
+
+    answer = backends._parse_claude_stream_json(stream)
+
+    assert answer.count("color red, all") == 1
+
+
+def test_expression_commands_accept_plain_assignments():
+    sandbox = _load("ai_sandbox")
+    sandbox.cmd.keyword = {"alter": object()}
+
+    sandbox._validate_pymol_command("alter chain A, b=1.0")
+    with pytest.raises(RuntimeError, match="Unsafe expression"):
+        sandbox._validate_pymol_command("alter all, __import__('os').getcwd()")

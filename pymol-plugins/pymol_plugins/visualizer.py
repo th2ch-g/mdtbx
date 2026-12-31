@@ -3,16 +3,14 @@ from pathlib import Path
 
 
 def color_plddt(model=None):
-    if model is None:
-        cmd.color("0x0053D6", "b < 100")
-        cmd.color("0x65CBF3", "b < 90")
-        cmd.color("0xFFDB13", "b < 70")
-        cmd.color("0xFF7D45", "b < 50")
-    else:
-        cmd.color("0x0053D6", f"{model} and b < 100")
-        cmd.color("0x65CBF3", f"{model} and b < 90")
-        cmd.color("0xFFDB13", f"{model} and b < 70")
-        cmd.color("0xFF7D45", f"{model} and b < 50")
+    selection = "" if model is None else f"({model}) and "
+    for color, threshold in (
+        ("0x0053D6", "not b > 100"),
+        ("0x65CBF3", "b < 90"),
+        ("0xFFDB13", "b < 70"),
+        ("0xFF7D45", "b < 50"),
+    ):
+        cmd.color(color, f"{selection}({threshold})")
 
 
 def color_baker():

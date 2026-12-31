@@ -18,19 +18,19 @@ def super_all():
 
 def ls_res(selection):
     residues = set()
-    cmd.iterate_state(1, selection, "residues.add((resi, resn))", space=locals())
+    cmd.iterate_state(1, selection, "residues.add((chain, resi, resn))", space=locals())
     residue_list = list(residues)
     residue_list.sort(key=_residue_sort_key)
-    for resi, resn in residue_list:
-        print(f" Residue: {resi}  Name: {resn}")
+    for chain, resi, resn in residue_list:
+        print(f" Chain: {chain or '-'}  Residue: {resi}  Name: {resn}")
 
 
 def _residue_sort_key(residue):
-    resi = residue[0]
+    chain, resi = residue[:2]
     match = re.fullmatch(r"([+-]?\d+)(.*)", resi)
     if match is None:
-        return 1, 0, resi
-    return 0, int(match.group(1)), match.group(2)
+        return chain, 1, 0, resi
+    return chain, 0, int(match.group(1)), match.group(2)
 
 
 # set translate command

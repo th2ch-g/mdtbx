@@ -1,49 +1,50 @@
 from collections import defaultdict
+
 from pymol import cmd, editor
 
 
+def _protein_atom(position, selection, name):
+    expression = "polymer.protein"
+    if selection:
+        expression += f" and ({selection})"
+    return f"{position} ({expression} and name {name})"
+
+
 def addace(selection: str | None = None):
-    selection = "" if selection is None else " and " + selection
-    editor.attach_amino_acid(f"first (polymer.protein {selection}) and name N", "ace")
+    """Cap an N-terminus. Use `mdtbx addace` to write Amber atom names."""
+    nitrogen = _protein_atom("first", selection, "N")
+    # A protonated terminus has no free valence for the new bond.
+    cmd.remove(f"hydro and (neighbor ({nitrogen}))")
+    editor.attach_amino_acid(nitrogen, "ace")
     print("ACE added")
     cmd.rebuild()
 
 
-"""
-when saving the pdb file, run the following command
-sed -i -e 's/1HH3 ACE/ H1  ACE/g' b.pdb
-sed -i -e 's/2HH3 ACE/ H2  ACE/g' b.pdb
-sed -i -e 's/3HH3 ACE/ H3  ACE/g' b.pdb
-"""
-
-
 def addnme(selection: str | None = None):
-    selection = "" if selection is None else " and " + selection
-    cmd.select("oxts", f"name OXT {selection}")
-    cmd.remove("oxts")
+    """Cap a C-terminus. Use `mdtbx addnme` to write Amber atom names."""
+    oxygen = "name OXT"
+    if selection:
+        oxygen += f" and ({selection})"
+    cmd.remove(oxygen)
     print("OXT atoms removed")
-    editor.attach_amino_acid(f"last (polymer.protein {selection}) and name C", "nme")
+    editor.attach_amino_acid(_protein_atom("last", selection, "C"), "nme")
     print("NME added")
 
 
-"""
-when saving the pdb file, run the following command
-sed -i -e '/3HH3 NME /a TER' b.pdb
-sed -i -e 's/CH3 NME/C   NME/g' b.pdb
-sed -i -e 's/1HH3 NME/ H1  NME/g' b.pdb
-sed -i -e 's/2HH3 NME/ H2  NME/g' b.pdb
-sed -i -e 's/3HH3 NME/ H3  NME/g' b.pdb
-"""
-
-
 def rename_atomname_renumber(selection: str):
-    element_dict = defaultdict(int)
-    for atom in cmd.get_model(selection).atom:
-        element = atom.name[0]
-        element_dict[element] += 1
-        cmd.alter(
-            f"{selection} and id {atom.id}", f"name='{element}{element_dict[element]}'"
-        )
-        print(f"{atom.name} renamed to {element}{element_dict[element]}")
+    """Name atoms by element and order, such as C1, C2, and CL1."""
+    atoms = []
+    cmd.iterate(
+        selection,
+        "atoms.append((model, index, name, elem))",
+        space={"atoms": atoms},
+    )
+    counts = defaultdict(int)
+    for model, index, name, element in atoms:
+        element = element.upper() or name[0]
+        counts[element] += 1
+        new_name = f"{element}{counts[element]}"
+        cmd.alter(f"%{model} and index {index}", f"name={new_name!r}")
+        print(f"{name} renamed to {new_name}")
     cmd.rebuild()
-    print(f"Final counts: {dict(element_dict)}")
+    print(f"Final counts: {dict(counts)}")

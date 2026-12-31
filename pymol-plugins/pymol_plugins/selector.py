@@ -13,7 +13,7 @@ def select_protein(model=None):
 
 
 def select_water(model=None):
-    common = "(resn TIP3P or resn HOH or resn OPC or resn TIP3 or resn WAT or resn TP3)"
+    common = "(resn TIP3P or resn HOH or resn SOL or resn OPC or resn TIP3 or resn WAT or resn TP3)"
     _select("water", common, model)
 
 
@@ -68,12 +68,25 @@ def find_ssbond(target_resname: str = "CYS", target_atomname: str = "SG", cutoff
     selection = f"resn {target_resname} and name {target_atomname}"
     pairs = cmd.find_pairs(selection, selection, cutoff=float(cutoff))
     numbers = _tleap_residue_numbers()
+    candidates = sorted(
+        (
+            cmd.get_distance(*(f"%{name} and index {index}" for name, index in pair)),
+            pair,
+        )
+        for pair in map(sorted, pairs)
+        if numbers[pair[0]] != numbers[pair[1]] or pair[0][0] != pair[1][0]
+    )
     used = set()
-    print("amber ssbond commands:")
-    for first, second in sorted(sorted(pair) for pair in pairs):
-        if first in used or second in used:
+    bonds = []
+    for _distance, (first, second) in candidates:
+        # Alternate locations of one residue count as one atom.
+        residues = {(name, numbers[name, index]) for name, index in (first, second)}
+        if used & residues:
             continue
-        used.update((first, second))
+        used |= residues
+        bonds.append((first, second))
+    print("amber ssbond commands:")
+    for first, second in sorted(bonds):
         print(
             f"bond SYS.{numbers[first]}.{target_atomname} "
             f"SYS.{numbers[second]}.{target_atomname}"

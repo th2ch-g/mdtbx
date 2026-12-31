@@ -83,7 +83,7 @@ def show_pca_mode_from_npz(
 
     mode_vectors = (
         components[pc_index - 1]
-        * np.sqrt(explained_variance[pc_index - 1])
+        * np.sqrt(max(float(explained_variance[pc_index - 1]), 0.0))
         * scale_value
     )
 
