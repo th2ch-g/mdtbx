@@ -282,17 +282,22 @@ def _validate_value(value: object) -> None:
     text = str(value).strip()
     if not text:
         return
-    try:
-        nodes = list(ast.walk(ast.parse(text, mode="eval")))
-    except (SyntaxError, ValueError) as error:
-        raise RuntimeError(f"Unsafe value: {value}") from error
-    for node in nodes:
-        # A quoted text could be evaluated once more.
-        nested = isinstance(node, ast.Constant) and not re.fullmatch(
-            r"[\w\s.+-]*", str(node.value)
-        )
-        if nested or not isinstance(node, LITERAL_NODES):
-            raise RuntimeError(f"Unsafe value: {value}")
+    # Comments are absent from the syntax tree, but PyMOL drops characters such
+    # as # before evaluating, so the text it evaluates is checked as well.
+    if not re.fullmatch(r"[\w\s+\-.,()\[\]'\"]*", text, re.ASCII):
+        raise RuntimeError(f"Unsafe value: {value}")
+    for candidate in (text, re.sub(r"[^\w'\".\-\[\],]+", "", text)):
+        try:
+            nodes = list(ast.walk(ast.parse(candidate, mode="eval")))
+        except (SyntaxError, ValueError) as error:
+            raise RuntimeError(f"Unsafe value: {value}") from error
+        for node in nodes:
+            # A quoted text could be evaluated once more.
+            nested = isinstance(node, ast.Constant) and not re.fullmatch(
+                r"[\w\s.+-]*", str(node.value)
+            )
+            if nested or not isinstance(node, LITERAL_NODES):
+                raise RuntimeError(f"Unsafe value: {value}")
 
 
 def _validate_path(arguments: dict, suffixes: tuple[str, ...]) -> str:

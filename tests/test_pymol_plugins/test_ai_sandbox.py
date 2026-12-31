@@ -55,7 +55,7 @@ def test_ordinary_requests_run(tmp_path):
         ("pymol", "cgo_arrow [0.0, -1, 2e1], [3, 4, 5]"),
         ("pymol", "set dash_color, 0xff0000\nset label_position, [0, 1.5, 2]"),
         ("pymol", "bg_color white\nset cartoon_transparency, 0.5, chain A"),
-        ("pymol", "save out.pdb, mol"),
+        ("pymol", "save out.pdb, mol\nramp_new r, mol, [0, 5], [red, 0xff00ff]"),
         (
             "python",
             "found = []\n"
@@ -101,6 +101,7 @@ def test_escapes_are_rejected(tmp_path):
             f"origin position={nested}",
             f"translate {nested}, all",
             f"cgo_arrow {nested}, first name CA",
+            f"ramp_new r, mol, [0, 1], [red, blue]#,{nested}",
             f"pseudoatom p, pos={frame}",
             f"pseudoatom p, pos=a1.real+{frame}",
             f"cgo_arrow [{frame}], first name CA",
@@ -139,6 +140,7 @@ def test_escapes_are_rejected(tmp_path):
             f"e = 'b=' + {marker!r}\ncmd.alter('all', e)",
             "cmd.color('red', 'all', _self=1)",
             f"cmd.pseudoatom('p', pos={nested!r})",
+            f"cmd.ramp_new('r', 'mol', '[0,1]', {'[1]#,' + nested!r})",
             f"cmd.pseudoatom('p', pos=[{nested!r}, 1, 2])",
             "cmd.iterate('all', 'str=1')",
         )
