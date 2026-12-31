@@ -1,5 +1,6 @@
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,8 @@ from ..utils.fep import (
     temperature_mdp_overrides,
 )
 from ..utils.fep_rest import (
+    normalize_topology,
+    parse_preprocessed_topology,
     automatic_hot_region,
     build_fep_rest_schedule,
     hot_global_indices,
@@ -200,13 +203,28 @@ def _run_partial_tempering(args, input_text, output_path, scale):
     temporary_output = output_path.with_suffix(".plumed-output.top")
     temporary_input.write_text(compatible_text)
     with temporary_input.open() as stdin, temporary_output.open("w") as stdout:
-        run_cmd(
+        result = run_cmd(
             [args.plumed, "partial_tempering", f"{scale:.10g}"],
             stdin=stdin,
             stdout=stdout,
+            stderr=subprocess.PIPE,
+            text=True,
         )
+    # partial_tempering reports missing parameters but still exits with 0.
+    stderr = getattr(result, "stderr", None) or ""
+    if "ERROR" in stderr:
+        raise RuntimeError(f"PLUMED partial_tempering failed: {stderr.strip()}")
+    plumed_text = temporary_output.read_text()
+    before, after = (
+        parse_preprocessed_topology(text) for text in (compatible_text, plumed_text)
+    )
+    if before.molecule_counts != after.molecule_counts or any(
+        len(records) != len(after.atoms.get(name, ()))
+        for name, records in before.atoms.items()
+    ):
+        raise RuntimeError("PLUMED partial_tempering returned an incomplete topology")
     scaled_text = restore_plumed_dual_state(
-        temporary_output.read_text(),
+        plumed_text,
         dual_records,
         scale,
     )
@@ -304,6 +322,7 @@ def run(args):
         cwd=topology.parent,
     )
 
+    processed_topology.write_text(normalize_topology(processed_topology.read_text()))
     underlined_topology = outdir / "hot.top"
     hot = _mark_hot_region(
         args,
@@ -360,12 +379,14 @@ def run(args):
                     "nstxout-compressed": 0,
                     "nstvout": 0,
                 },
+                # grompp -pp already resolved the preprocessor macros.
+                remove_prefixes=("define",),
             )
         )
+        use_b_start = b_structure is not None and schedule["fep"][state] >= 0.5
+        window_structure = b_structure if use_b_start else structure
+        window_checkpoint = b_checkpoint if use_b_start else checkpoint
         if not args.no_tpr:
-            use_b_start = b_structure is not None and schedule["fep"][state] >= 0.5
-            window_structure = b_structure if use_b_start else structure
-            window_checkpoint = b_checkpoint if use_b_start else checkpoint
             _grompp(
                 args,
                 mdp=output_mdp,
@@ -389,27 +410,10 @@ def run(args):
                 "charge_b_lambda": schedule["charge_b"][state],
                 "rest_temperature": schedule["rest_temperatures"][state],
                 "rest_scale": schedule["scales"][state],
-                "starting_structure": str(
-                    b_structure
-                    if b_structure is not None and schedule["fep"][state] >= 0.5
-                    else structure
+                "starting_structure": str(window_structure),
+                "starting_checkpoint": (
+                    str(window_checkpoint) if window_checkpoint else None
                 ),
-                "starting_checkpoint": str(
-                    b_checkpoint
-                    if b_structure is not None
-                    and schedule["fep"][state] >= 0.5
-                    and b_checkpoint is not None
-                    else checkpoint
-                )
-                if (
-                    checkpoint is not None
-                    or (
-                        b_structure is not None
-                        and schedule["fep"][state] >= 0.5
-                        and b_checkpoint is not None
-                    )
-                )
-                else None,
             }
         )
 

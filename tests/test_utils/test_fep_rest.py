@@ -138,3 +138,38 @@ def test_plumed_compatibility_rejects_dual_state_pairs():
 
     with pytest.raises(ValueError, match="B-state pair"):
         prepare_plumed_dual_state(topology)
+
+
+DUAL_HEADER = (
+    "[ atomtypes ]\nC C 6 12.0 0 A 0.3 0.4\nD C 6 12.0 0 A 0.3 0.4\n"
+    "[ moleculetype ]\nLIG 3\n[atoms]\n"
+    "1 C 1 LIG C1 1 0 12 D 0 12\n2 C 1 LIG C2 2 0\n"
+    "3 C 1 LIG C3 3 0 12\n4 C 1 LIG C4 4 0 12\n"
+)
+DUAL_FOOTER = "[ system ]\nt\n[ molecules ]\nLIG 1\n"
+
+
+def test_normalize_topology_fills_headers_and_masses():
+    from mdtbx.utils.fep_rest import normalize_topology, parse_preprocessed_topology
+
+    topology = parse_preprocessed_topology(
+        normalize_topology(DUAL_HEADER + DUAL_FOOTER)
+    )
+
+    assert [atom.mass_a for atom in topology.atoms["LIG"]] == [12.0] * 4
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ("[ dihedrals ]\n1 2 3 4 1\n", "explicit parameters"),
+        ("[ constraints ]\n1 2 1 0.10 0.12\n", "perturbed constraints"),
+    ],
+)
+def test_prepare_rejects_terms_that_lose_the_b_state(section, message):
+    from mdtbx.utils.fep_rest import normalize_topology, prepare_plumed_dual_state
+
+    text = normalize_topology(DUAL_HEADER + section + DUAL_FOOTER)
+
+    with pytest.raises(ValueError, match=message):
+        prepare_plumed_dual_state(text)

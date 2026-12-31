@@ -31,6 +31,38 @@ def _line_fields(raw_line):
     return raw_line.partition(";")[0].split()
 
 
+def _section_name(raw_line):
+    match = re.match(r"\s*\[\s*(\w+)\s*\]", raw_line.partition(";")[0])
+    return match.group(1).lower() if match else None
+
+
+def normalize_topology(text):
+    """Write section headers and atom records in the form PLUMED expects."""
+    section = None
+    masses = {}
+    output = []
+    for raw_line in text.splitlines(keepends=True):
+        name = _section_name(raw_line)
+        if name is not None:
+            section = name
+            output.append(f"[ {name} ]\n")
+            continue
+        fields = _line_fields(raw_line)
+        if section == "atomtypes" and len(fields) >= 6:
+            masses[fields[0]] = fields[-5]
+        elif section == "atoms" and len(fields) in {7, 10}:
+            try:
+                if len(fields) == 7:
+                    fields.append(masses[fields[1]])
+                else:
+                    fields.append(masses[fields[8]])
+            except KeyError as error:
+                raise ValueError(f"No mass for atom type {error}") from None
+            raw_line = _replace_fields(raw_line, fields)
+        output.append(raw_line)
+    return "".join(output)
+
+
 def _replace_fields(raw_line, fields):
     _code, separator, comment = raw_line.partition(";")
     output = " ".join(fields)
@@ -50,8 +82,9 @@ def parse_preprocessed_topology(text):
         fields = _line_fields(raw_line)
         if not fields:
             continue
-        if fields[0] == "[" and fields[-1] == "]":
-            section = fields[1].lower()
+        name = _section_name(raw_line)
+        if name is not None:
+            section = name
             if section in {"system", "molecules"}:
                 molecule_type = None
             continue
@@ -383,14 +416,11 @@ _DIHEDRAL_PARAMETER_COUNTS = {
 
 def prepare_plumed_dual_state(topology_text):
     for raw_line in topology_text.splitlines():
-        fields = _line_fields(raw_line)
-        if (
-            len(fields) >= 3
-            and fields[0] == "["
-            and fields[-1] == "]"
-            and fields[1].lower()
-            in {"cmap", "cmaptypes", "intermolecular_interactions"}
-        ):
+        if _section_name(raw_line) in {
+            "cmap",
+            "cmaptypes",
+            "intermolecular_interactions",
+        }:
             raise ValueError(
                 "PLUMED partial_tempering does not support CMAP or "
                 "intermolecular-interaction topologies"
@@ -402,14 +432,16 @@ def prepare_plumed_dual_state(topology_text):
     section = None
     molecule_type = None
     atom_hot = {}
+    type_changes = set()
     counter = 0
 
     for line_index, raw_line in enumerate(lines):
         fields = _line_fields(raw_line)
         if not fields:
             continue
-        if fields[0] == "[" and fields[-1] == "]":
-            section = fields[1].lower()
+        name = _section_name(raw_line)
+        if name is not None:
+            section = name
             if section in {"system", "molecules"}:
                 molecule_type = None
             continue
@@ -418,6 +450,11 @@ def prepare_plumed_dual_state(topology_text):
             atom_hot = {
                 record.index: record.type_a.endswith("_")
                 for record in topology.atoms[molecule_type]
+            }
+            type_changes = {
+                record.index
+                for record in topology.atoms[molecule_type]
+                if record.type_a.removesuffix("_") != record.type_b.removesuffix("_")
             }
             section = None
             continue
@@ -432,6 +469,18 @@ def prepare_plumed_dual_state(topology_text):
             }
             lines[line_index] = raw_line.rstrip("\n") + f" ; {tag}\n"
             counter += 1
+        elif section == "dihedrals" and len(fields) == 5:
+            # PLUMED would expand these with state-A types only.
+            if type_changes.intersection(int(field) for field in fields[:4]):
+                raise ValueError(
+                    "Dihedrals of perturbed atoms need explicit parameters: "
+                    f"line {line_index + 1}"
+                )
+        elif section == "constraints" and len(fields) >= 5:
+            if not math.isclose(float(fields[3]), float(fields[4])):
+                raise ValueError(
+                    f"GROMACS cannot rerun perturbed constraints: line {line_index + 1}"
+                )
         elif section == "dihedrals" and len(fields) > 5:
             function = int(fields[4])
             definition = _DIHEDRAL_PARAMETER_COUNTS.get(function)

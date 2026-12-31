@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from mdtbx.build import setup_abfe
 
 
@@ -34,7 +36,13 @@ def _args(tmp_path):
         "pull = yes\n"
         "pull-coord7-k = 1\n"
     )
-    topology.write_text("topology\n")
+    topology.write_text(
+        "[ moleculetype ]\nREC 3\n[ atoms ]\n"
+        + "".join(f"{i} C {i} REC C{i} {i} 0 12\n" for i in (1, 2, 3))
+        + "[ moleculetype ]\nLIG 3\n[ atoms ]\n"
+        + "".join(f"{i} C 1 LIG C{i + 3} {i} 0 12\n" for i in (1, 2, 3))
+        + "[ system ]\ntest\n[ molecules ]\nREC 1\nLIG 1\n"
+    )
     _anchor_pdb(structure)
     return SimpleNamespace(
         mdp=str(mdp),
@@ -172,3 +180,20 @@ def test_run_accepts_per_leg_optimized_schedule(tmp_path, monkeypatch):
     manifest = json.loads((base / "abfe_manifest.json").read_text())
     assert len(leg_manifest["windows"]) == 3
     assert manifest["schedule_sources"]["solvent_charge"] == str(schedule.resolve())
+
+
+def test_run_rejects_anchors_on_the_wrong_molecule(tmp_path, monkeypatch):
+    args = _args(tmp_path)
+    args.moltype = "REC"
+
+    with pytest.raises(ValueError, match="first three anchors"):
+        setup_abfe.run(args)
+
+
+def test_run_rejects_several_ligand_copies(tmp_path):
+    args = _args(tmp_path)
+    topology = setup_abfe.Path(args.complex_topology)
+    topology.write_text(topology.read_text().replace("LIG 1\n", "LIG 2\n"))
+
+    with pytest.raises(ValueError, match="exactly one LIG molecule, found 2"):
+        setup_abfe.run(args)

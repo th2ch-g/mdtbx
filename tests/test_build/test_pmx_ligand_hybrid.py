@@ -65,3 +65,48 @@ def test_pdb_elements_reads_chlorine_without_element_column(tmp_path):
     elements = pmx_ligand_hybrid._pdb_elements(pdb)
 
     assert elements == [17, 6]
+
+
+def _with_positions(smiles, positions):
+    molecule = Chem.MolFromSmiles(smiles)
+    conformer = Chem.Conformer(molecule.GetNumAtoms())
+    for index, position in enumerate(positions):
+        conformer.SetAtomPosition(index, Point3D(*map(float, position)))
+    molecule.AddConformer(conformer)
+    return molecule
+
+
+def test_atom_order_rejects_a_changed_bond_network():
+    positions = [(0, 0, 0), (1.5, 0, 0), (0.7, 1.3, 0)]
+
+    with pytest.raises(ValueError, match="connectivity"):
+        pmx_ligand_hybrid._atom_order(
+            _with_positions("CCC", positions), _with_positions("C1CC1", positions)
+        )
+
+
+def test_atom_order_rejects_an_inverted_center():
+    positions = [(1, 1, 1), (0, 0, 0), (-1, -1, 1), (-1, 1, -1), (1, -1, -1)]
+    mirrored = [(-x, y, z) for x, y, z in positions]
+
+    with pytest.raises(ValueError, match="stereochemistry"):
+        pmx_ligand_hybrid._atom_order(
+            _with_positions("FC(Cl)(Br)I", positions),
+            _with_positions("FC(Cl)(Br)I", mirrored),
+        )
+
+
+@pytest.mark.parametrize("mapping", ["{-1: 0, 1: 1}", "{0: 1, 1: 1}"])
+def test_openfe_mapping_rejects_invalid_indices(tmp_path, mapping):
+    path = tmp_path / "edges.yaml"
+    path.write_text(f"edges:\n  e:\n    atom mapping: {mapping}\n")
+
+    with pytest.raises(ValueError, match="negative index|one-to-one"):
+        pmx_ligand_hybrid._openfe_mapping(path, "e")
+
+
+def test_b_charge_is_read_without_a_b_mass(tmp_path):
+    topology = tmp_path / "hybrid.itp"
+    topology.write_text("[ atoms ]\n1 c 1 LIG C1 1 0 12 c 1\n")
+
+    assert pmx_ligand_hybrid._hybrid_charges(topology) == (0.0, 1.0)

@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -124,3 +125,57 @@ class GromacsTopologyParser:
         if end_line is None:
             raise ValueError(f"Moleculetype '{moleculetypes}' has no complete block")
         return end_line
+
+
+@dataclass(frozen=True)
+class MoleculeBlock:
+    name: str
+    count: int
+    first_atom: int | None  # One-based; None when an earlier size is unknown.
+    atom_names: list[str] | None
+
+
+def _expanded_lines(path: Path, seen: frozenset = frozenset()):
+    """Yield topology lines, following includes found next to the topology."""
+    if path in seen:
+        raise ValueError(f"Recursive topology include: {path}")
+    for line in path.read_text().splitlines():
+        match = re.match(r'\s*#include\s+"([^"]+)"', line)
+        included = path.parent / match.group(1) if match else None
+        if included is not None and included.is_file():
+            yield from _expanded_lines(included.resolve(), seen | {path})
+        else:
+            yield line
+
+
+def molecule_blocks(path: str | Path) -> list[MoleculeBlock]:
+    """Return the [ molecules ] entries with their global atom offsets."""
+    section = None
+    current = None
+    names: dict[str, list[str]] = {}
+    molecules = []
+    for line in _expanded_lines(Path(path).resolve()):
+        code = line.partition(";")[0].strip()
+        if not code or code.startswith("#"):
+            continue
+        header = re.fullmatch(r"\[\s*(\w+)\s*\]", code)
+        if header:
+            section = header.group(1).lower()
+            continue
+        fields = code.split()
+        if section == "moleculetype":
+            current = names.setdefault(fields[0], [])
+        elif section == "atoms" and current is not None:
+            current.append(fields[4])
+        elif section == "molecules":
+            molecules.append((fields[0], int(fields[1])))
+    blocks = []
+    offset: int | None = 1
+    for name, count in molecules:
+        atom_names = names.get(name)
+        blocks.append(MoleculeBlock(name, count, offset, atom_names))
+        if offset is not None and atom_names is not None:
+            offset += count * len(atom_names)
+        else:
+            offset = None
+    return blocks

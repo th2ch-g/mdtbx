@@ -51,7 +51,31 @@ def _molecule_type(path):
     raise ValueError(f"No [ moleculetype ] found in {path}")
 
 
-def _replace_molecule_topology(text, old_name, hybrid_name):
+def _definition_end(lines, start, source_dir):
+    """Find where a molecule definition ends, keeping unrelated includes."""
+    conditionals = []
+    for index in range(start + 1, len(lines)):
+        directive = lines[index].split(maxsplit=1)[:1]
+        if directive and directive[0] in {"#if", "#ifdef", "#ifndef"}:
+            conditionals.append(index)
+        elif directive == ["#endif"] and conditionals:
+            conditionals.pop()
+        ends = _section_name(lines[index]) in {"moleculetype", "system"}
+        match = _INCLUDE.match(lines[index])
+        if match:
+            included = source_dir / match.group(1)
+            ends = (
+                "moleculetype"
+                in {_section_name(line) for line in included.read_text().splitlines()}
+                if included.is_file()
+                else not conditionals
+            )
+        if ends:
+            return conditionals[0] if conditionals else index
+    return len(lines)
+
+
+def _replace_molecule_topology(text, old_name, hybrid_name, source_dir=Path()):
     lines = text.splitlines(keepends=True)
     starts = []
     for index, line in enumerate(lines):
@@ -66,11 +90,7 @@ def _replace_molecule_topology(text, old_name, hybrid_name):
     if len(matches) != 1:
         raise ValueError(f"Expected one ligand moleculetype named {old_name}")
     start = matches[0][0]
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        if _section_name(lines[index]) in {"moleculetype", "system"}:
-            end = index
-            break
+    end = _definition_end(lines, start, source_dir)
     lines[start:end] = ['#include "hybrid.itp"\n\n']
 
     first_molecule_definition = next(
@@ -207,7 +227,27 @@ def _align_hybrid_to_endpoint(endpoint, hybrid, max_rmsd_nm=0.05):
     return aligned, rmsd_nm
 
 
-def _replace_gro(path, hybrid_structure, resname):
+def _itp_order(atoms, topology):
+    """Order PDB atoms as in the hybrid ITP."""
+    names = []
+    section = None
+    for raw in Path(topology).read_text().splitlines():
+        name = _section_name(raw)
+        if name is not None:
+            section = name
+            continue
+        fields = raw.partition(";")[0].split()
+        if section == "atoms" and fields and not fields[0].startswith("#"):
+            names.append(fields[4].upper())
+    by_name = {atom["atomname"].upper(): atom for atom in atoms}
+    if sorted(names) != sorted(atom["atomname"].upper() for atom in atoms):
+        raise ValueError("Hybrid structure and topology contain different atoms")
+    if len(by_name) != len(atoms):
+        raise ValueError("Hybrid ligand atom names are not unique")
+    return [by_name[name] for name in names]
+
+
+def _replace_gro(path, hybrid_structure, resname, hybrid_topology=None):
     title, atoms, box = _gro_atoms(path)
     selected = [index for index, atom in enumerate(atoms) if atom["resname"] == resname]
     if not selected:
@@ -216,6 +256,8 @@ def _replace_gro(path, hybrid_structure, resname):
     if len(residue_ids) != 1 or selected != list(range(selected[0], selected[-1] + 1)):
         raise ValueError("Ligand selection must be one contiguous residue")
     hybrid = _pdb_atoms(hybrid_structure)
+    if hybrid_topology is not None:
+        hybrid = _itp_order(hybrid, hybrid_topology)
     endpoint = [atoms[index] for index in selected]
     hybrid, alignment_rmsd_nm = _align_hybrid_to_endpoint(endpoint, hybrid)
     ligand_resid = atoms[selected[0]]["resid"]
@@ -249,7 +291,8 @@ def _replace_gro(path, hybrid_structure, resname):
     )
 
 
-def _copy_includes(text, source_dir, outdir):
+def _copy_includes(text, source_dir, outdir, _seen=None):
+    seen = set() if _seen is None else _seen
     for line in text.splitlines():
         match = _INCLUDE.match(line)
         if not match:
@@ -260,12 +303,20 @@ def _copy_includes(text, source_dir, outdir):
             "hybrid_atomtypes.itp",
         }:
             continue
+        if ".." in relative.parts:
+            raise ValueError(
+                f"Include points outside the topology directory: {relative}"
+            )
         source = source_dir / relative
         if not source.is_file():
             raise FileNotFoundError(f"Topology include not found: {source}")
+        if source in seen:
+            continue
+        seen.add(source)
         target = outdir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+        _copy_includes(source.read_text(), source.parent, target.parent, seen)
 
 
 def run(args):
@@ -290,10 +341,10 @@ def run(args):
 
     hybrid_name = _molecule_type(hybrid_topology)
     output_topology = _replace_molecule_topology(
-        topology.read_text(), args.ligand_moltype, hybrid_name
+        topology.read_text(), args.ligand_moltype, hybrid_name, topology.parent
     )
     output_gro, endpoint_atoms, hybrid_atoms, alignment_rmsd_nm = _replace_gro(
-        structure, hybrid_structure, args.ligand_resname
+        structure, hybrid_structure, args.ligand_resname, hybrid_topology
     )
     _copy_includes(output_topology, topology.parent, outdir)
     shutil.copy2(hybrid_topology, outdir / "hybrid.itp")

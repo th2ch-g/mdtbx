@@ -16,6 +16,7 @@ from ..utils.abfe import (
 )
 from ..utils.fep import render_fep_mdp, temperature_mdp_overrides
 from ..utils.fep_schedule import load_optimized_schedule
+from ..utils.parse_top import molecule_blocks
 from ..utils.proc import run_cmd
 from . import setup_fep
 
@@ -189,6 +190,27 @@ def _setup_args(
     )
 
 
+def _ligand_block(topology, moltype):
+    blocks = [block for block in molecule_blocks(topology) if block.name == moltype]
+    copies = sum(block.count for block in blocks)
+    if copies != 1:
+        raise ValueError(
+            f"{topology} must contain exactly one {moltype} molecule, found {copies}"
+        )
+    if blocks[0].first_atom is None or not blocks[0].atom_names:
+        raise ValueError(f"Could not locate the atoms of {moltype} in {topology}")
+    return blocks[0]
+
+
+def _validate_ligand(args, complex_topology, solvent_topology):
+    """Return the one-based complex indices of the decoupled ligand."""
+    bound = _ligand_block(complex_topology, args.moltype)
+    free = _ligand_block(solvent_topology, args.moltype)
+    if bound.atom_names != free.atom_names:
+        raise ValueError(f"{args.moltype} differs between complex and solvent")
+    return range(bound.first_atom, bound.first_atom + len(bound.atom_names))
+
+
 def _linspace(count):
     if count < 2:
         raise ValueError("ABFE window counts must be at least 2")
@@ -276,6 +298,8 @@ def run(args):
         )
         schedule_sources[name] = schedule_path
 
+    ligand_atoms = _validate_ligand(args, complex_topology, solvent_topology)
+
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):
         raise FileExistsError(f"Output directory is not empty: {outdir}")
@@ -335,6 +359,11 @@ def run(args):
         frame_count = 1
         anchor_score = None
         anchor_method = "automatic_single_frame"
+    if [atom in ligand_atoms for atom in anchors] != [False] * 3 + [True] * 3:
+        raise ValueError(
+            "The first three anchors must belong to the receptor and the last "
+            f"three to {args.moltype}"
+        )
     anchor_index = input_dir / "complex_abfe.ndx"
     if complex_index is None:
         run_cmd(
