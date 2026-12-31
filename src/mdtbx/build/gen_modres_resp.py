@@ -1,14 +1,9 @@
 import argparse
 from pathlib import Path
 
-from ..config import GAUSSIAN_CMD, SINGLE_POINT_CALCULATION
 from ..logger import generate_logger
 from ..utils.proc import run_cmd
-from .gaussian import (
-    configure_gaussian_input,
-    convert_to_gaussian_input,
-    run_gaussian,
-)
+from .esp import add_qm_args, antechamber_format, calculate_esp
 
 LOGGER = generate_logger(__name__)
 
@@ -19,7 +14,7 @@ def add_subcmd(subparsers):
     """
     parser = subparsers.add_parser(
         "gen_modres_resp",
-        help="Generate modified residue parameters with Gaussian",
+        help="Generate modified residue parameters with Gaussian or PySCF",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -44,7 +39,7 @@ def add_subcmd(subparsers):
         type=str,
         nargs=2,
         # default=["N", "C"],
-        help="Bond1",
+        help="Residue atom and cap atom of the N-terminal bond, e.g. N1 C2",
     )
 
     parser.add_argument(
@@ -52,7 +47,7 @@ def add_subcmd(subparsers):
         type=str,
         nargs=2,
         # default=["C", "N"],
-        help="Bond2",
+        help="Residue atom and cap atom of the C-terminal bond, e.g. C6 N2",
     )
 
     parser.add_argument(
@@ -70,15 +65,42 @@ def add_subcmd(subparsers):
 
     parser.add_argument("-c", "--charge", default=0, type=int, help="Charge")
 
-    parser.add_argument(
-        "--memory", default="60", type=int, help="Memory(GB) for Gaussian"
-    )
-
-    parser.add_argument(
-        "--threads", default=16, type=int, help="Number of threads for Gaussian"
-    )
+    add_qm_args(parser)
 
     parser.set_defaults(func=run)
+
+
+def _finish_main_chain(text, tail):
+    """Put the tail carbon and its branch last and mark it as main chain.
+
+    tleap attaches side atoms to the preceding main-chain atom, so the residue
+    connects correctly only when nothing follows the tail branch.
+    """
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.split()[1:2] == ["DUMM"])
+    stop = next(i for i in range(start, len(lines)) if not lines[i].strip())
+    rows = [line.split() for line in lines[start:stop]]
+    branch = {row[0] for row in rows if row[1] == tail}
+    if len(branch) != 1:
+        raise ValueError(f"Tail atom {tail} not found in the prep file")
+    for row in rows:
+        if row[4] in branch:
+            branch.add(row[0])
+    ordered = [row for row in rows if row[0] not in branch]
+    ordered += [row for row in rows if row[0] in branch]
+    numbers = {row[0]: index for index, row in enumerate(ordered, start=1)}
+    output = []
+    for row in ordered:
+        _number, name, atom_type, tree, *references = row[:7]
+        parents = [int(numbers.get(value, value)) for value in references]
+        distance, angle, dihedral, charge = (float(value) for value in row[7:11])
+        output.append(
+            f"{numbers[row[0]]:4d}  {name:<4s}  {atom_type:<4s}  "
+            f"{'M' if name == tail else tree}"
+            f"{parents[0]:5d}{parents[1]:4d}{parents[2]:4d}"
+            f"{distance:10.3f}{angle:10.3f}{dihedral:10.3f}{charge:10.6f}"
+        )
+    return "\n".join([*lines[:start], *output, *lines[stop:]]) + "\n"
 
 
 def run(args):
@@ -86,34 +108,21 @@ def run(args):
     # hint: Check Structure as PDB before running. You can check by antechamber or obabel
     # hint: Need cap atom for specifying SEP_BOND
 
-    filetype = Path(args.structure).suffix[1:]
-    convert_to_gaussian_input(
-        args.structure,
-        filetype,
-        "single_point_calculation.gjf",
-    )
-    configure_gaussian_input(
-        "single_point_calculation.gjf",
-        checkpoint="single_point_calculation.chk",
-        memory_gb=args.memory,
-        threads=args.threads,
-        route=SINGLE_POINT_CALCULATION,
-        charge=args.charge,
-        multiplicity=args.multiplicity,
-    )
-    run_gaussian(
-        GAUSSIAN_CMD,
-        "single_point_calculation.gjf",
-        "single_point_calculation.log",
-    )
-    LOGGER.info("single_point_calculation.log generated")
+    atom_charges = []
+    for atom_charge in args.atomcharge:
+        atom_name, separator, charge = atom_charge.partition(":")
+        if not separator or not atom_name or not charge:
+            raise ValueError("--atomcharge values must use ATOM:CHARGE format")
+        atom_charges.append(f"ATOM_CHARGE {atom_name} {charge}")
+
+    esp = calculate_esp(args, optimize=False)
 
     cmd = [
         "antechamber",
         "-fi",
-        "gout",
+        antechamber_format(args.structure),
         "-i",
-        "single_point_calculation.log",
+        args.structure,
         "-fo",
         "ac",
         "-o",
@@ -133,21 +142,6 @@ def run(args):
     ]
     run_cmd(cmd, log=f"{args.resname}.ac generated")
 
-    cmd = [
-        "espgen",
-        "-i",
-        "single_point_calculation.log",
-        "-o",
-        f"{args.resname}.esp",
-    ]
-    run_cmd(cmd, log=f"{args.resname}.esp generated")
-
-    atom_charges = []
-    for atom_charge in args.atomcharge:
-        atom_name, separator, charge = atom_charge.partition(":")
-        if not separator or not atom_name or not charge:
-            raise ValueError("--atomcharge values must use ATOM:CHARGE format")
-        atom_charges.append(f"{atom_name} {charge}")
     atom_charges = "\n".join(atom_charges)
     if args.sepbond1 is not None:
         sep_bond1 = f"SEP_BOND {args.sepbond1[0]} {args.sepbond1[1]}"
@@ -162,7 +156,7 @@ def run(args):
     content = f"""
 INPUT_FILE {args.resname}.ac
 CONF_NUM 1
-ESP_FILE {args.resname}.esp
+ESP_FILE {esp}
 {sep_bond1}
 {sep_bond2}
 {atom_charges}
@@ -177,6 +171,9 @@ RESIDUE_SYMBOL: {args.resname}
 
     cmd = ["residuegen", f"{args.resname}.in"]
     run_cmd(cmd, log=f"{args.resname}.prep generated")
+    if args.sepbond2 is not None:
+        prep = Path(f"{args.resname}.prep")
+        prep.write_text(_finish_main_chain(prep.read_text(), args.sepbond2[0]))
 
     cmd = [
         "parmchk2",
@@ -215,26 +212,12 @@ RESIDUE_SYMBOL: {args.resname}
     ]
     run_cmd(cmd, log=f"{args.resname}_gaff2.frcmod generated")
 
-    LOGGER.warning(f"You need to modify {args.resname}.prep manually.")
-    LOGGER.warning("Like ' 18  C8    C     E' => ' 18  C8    C     M'")
-
-    """
-    mol2 file should be as follows
-    NH(mainchain)
-    CA, HA, CB, HB1, HB2,...(sidechain)
-    CO(mainchain)
-
-    --addprecmd '
-    loadAmberPrep {args.resname}.prep
-    loadamberparams {args.resname}_gaff2.frcmod
-    loadamberparams {args.resname}_parm10.frcmod'
-    """
     return {
         "outputs": [
             f"{args.resname}.prep",
             f"{args.resname}_parm10.frcmod",
             f"{args.resname}_gaff2.frcmod",
         ],
+        "qm": args.qm,
         "charge_e": args.charge,
-        "manual_step": f"Set the main-chain atom types to M in {args.resname}.prep",
     }

@@ -89,6 +89,8 @@ pdb2pqr = "*"
 biopython = "*"
 pdb-tools = "*"
 pyyaml = "*"
+pyscf = "*"
+geometric = "*"
 
 [tool.pixi.feature.docs.pypi-dependencies]
 sphinx = ">=8.1,<8.2"

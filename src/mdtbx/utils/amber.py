@@ -32,10 +32,8 @@ def check_net_charge(net_charge: float, *, neutral: bool) -> None:
         raise RuntimeError(f"System is not neutral: {net_charge:.4f} e")
 
 
-def normalize_mol2_charges(path: str | Path, charge: int) -> float:
-    """Spread the antechamber rounding residual evenly; return that residual."""
-    path = Path(path)
-    lines = path.read_text().splitlines()
+def _mol2_atom_rows(lines):
+    """Return the indices of the atom records in split MOL2 text."""
     start = lines.index("@<TRIPOS>ATOM") + 1
     rows = []
     for index in range(start, len(lines)):
@@ -43,6 +41,31 @@ def normalize_mol2_charges(path: str | Path, charge: int) -> float:
             break
         if lines[index].strip():
             rows.append(index)
+    return rows
+
+
+def replace_mol2_coordinates(path: str | Path, coordinates) -> None:
+    """Overwrite MOL2 coordinates in place, keeping atom names and types."""
+    path = Path(path)
+    lines = path.read_text().splitlines()
+    rows = _mol2_atom_rows(lines)
+    if len(rows) != len(coordinates):
+        raise ValueError(
+            f"{path} has {len(rows)} atoms but {len(coordinates)} were given"
+        )
+    for index, (x, y, z) in zip(rows, coordinates):
+        serial, name, _x, _y, _z, *rest = lines[index].split()
+        lines[index] = (
+            f"{serial:>7} {name:<8}{x:10.4f}{y:10.4f}{z:10.4f} {' '.join(rest)}"
+        )
+    path.write_text("\n".join(lines) + "\n")
+
+
+def normalize_mol2_charges(path: str | Path, charge: int) -> float:
+    """Spread the antechamber rounding residual evenly; return that residual."""
+    path = Path(path)
+    lines = path.read_text().splitlines()
+    rows = _mol2_atom_rows(lines)
     charges = [round(float(lines[index].split()[8]) * 1_000_000) for index in rows]
     residual = charge * 1_000_000 - sum(charges)
     if abs(residual) > CHARGE_TOLERANCE * 1_000_000:
