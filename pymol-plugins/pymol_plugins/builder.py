@@ -27,7 +27,9 @@ def addnme(selection: str | None = None):
         oxygen += f" and ({selection})"
     cmd.remove(oxygen)
     print("OXT atoms removed")
-    editor.attach_amino_acid(_protein_atom("last", selection, "C"), "nme")
+    carbon = _protein_atom("last", selection, "C")
+    cmd.remove(f"hydro and (neighbor ({carbon}))")
+    editor.attach_amino_acid(carbon, "nme")
     print("NME added")
 
 

@@ -43,6 +43,8 @@ def run(args):
             selection = f"last (target and {residues} and name C)"
             if cmd.count_atoms(selection) != 1:
                 raise ValueError(f"No C-terminal carbon in chain '{chain}'")
+            # Builders may leave a hydrogen where the cap has to bond.
+            cmd.remove(f"hydro and (neighbor ({selection}))")
             editor.attach_amino_acid(selection, "nme")
             LOGGER.info(f"NME added to chain '{chain}'")
         cmd.set("retain_order", 0)
