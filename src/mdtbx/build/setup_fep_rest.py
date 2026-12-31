@@ -11,6 +11,7 @@ from ..utils.fep import (
     format_lambdas,
     render_fep_mdp,
     soft_core_mdp_settings,
+    resolve_temperature,
     temperature_mdp_overrides,
 )
 from ..utils.fep_rest import (
@@ -22,6 +23,8 @@ from ..utils.fep_rest import (
     prepare_plumed_dual_state,
     restore_plumed_dual_state,
     underline_global_atoms,
+    perturbed_constraints,
+    unify_constraint_lengths,
     unify_fep_rest_charges,
 )
 from ..utils.fep_schedule import load_optimized_schedule
@@ -58,8 +61,7 @@ def add_subcmd(subparsers):
     parser.add_argument(
         "--temperature",
         type=float,
-        default=300.0,
-        help="Physical simulation temperature [K]",
+        help="Physical simulation temperature [K]; default: ref_t of the MDP",
     )
     parser.add_argument(
         "--max-temperature",
@@ -105,6 +107,12 @@ def add_subcmd(subparsers):
     parser.add_argument("--plumed", default="plumed", help="PLUMED executable")
     parser.add_argument(
         "--maxwarn", type=int, default=0, help="Maximum grompp warnings"
+    )
+    parser.add_argument(
+        "--unify-constraint-lengths",
+        action="store_true",
+        help="Keep the state-A length of constrained bonds whose length differs "
+        "between the states; analysis is impossible otherwise",
     )
     parser.add_argument(
         "--no-tpr",
@@ -197,6 +205,33 @@ def _mark_hot_region(args, processed_topology, structure, underlined_topology):
     return hot
 
 
+def _constrained_topology(args, text, tpr):
+    """Refuse or unify constraints that GROMACS cannot rerun during analysis."""
+    result = run_cmd([args.gmx, "dump", "-s", str(tpr)], stdout=subprocess.PIPE)
+    dump = getattr(result, "stdout", None) or b""
+    changed = perturbed_constraints(dump.decode(errors="replace"))
+    if not changed:
+        return text, []
+    records = [
+        {"moltype": name, "atoms": [i, j], "a_nm": a, "b_nm": b}
+        for (name, i, j), (a, b) in changed.items()
+    ]
+    listed = ", ".join(
+        f"{item['moltype']} {item['atoms'][0]}-{item['atoms'][1]} "
+        f"({item['a_nm']:.5f} to {item['b_nm']:.5f} nm)"
+        for item in records
+    )
+    if not args.unify_constraint_lengths:
+        raise ValueError(
+            f"Constrained bonds change length between the states: {listed}. "
+            "GROMACS refuses to rerun such states, so analyze_fep_rest would fail. "
+            "Pass --unify-constraint-lengths to keep the state-A length, or leave "
+            "these atoms out of the mapping"
+        )
+    LOGGER.warning("State B keeps the state-A length of constrained bonds: %s", listed)
+    return unify_constraint_lengths(text, changed), records
+
+
 def _run_partial_tempering(args, input_text, output_path, scale):
     compatible_text, dual_records = prepare_plumed_dual_state(input_text)
     temporary_input = output_path.with_suffix(".plumed-input.top")
@@ -263,6 +298,7 @@ def run(args):
     )
     index = _existing_file(args.index, "Index") if args.index else None
 
+    temperature = resolve_temperature((mdp_path.read_text(),), args.temperature)
     schedule_source = None
     if getattr(args, "schedule", None):
         schedule_source, schedule_data = load_optimized_schedule(
@@ -275,7 +311,7 @@ def run(args):
             raise ValueError("--replicas does not match the optimized schedule")
         schedule = build_fep_rest_schedule(
             replica_count,
-            args.temperature,
+            temperature,
             args.max_temperature,
             coordinates=schedule_data["coordinates"],
         )
@@ -283,7 +319,7 @@ def run(args):
         replica_count = args.replicas if args.replicas is not None else 32
         schedule = build_fep_rest_schedule(
             replica_count,
-            args.temperature,
+            temperature,
             args.max_temperature,
         )
     outdir = Path(args.outdir).expanduser().resolve()
@@ -297,7 +333,7 @@ def run(args):
         render_fep_mdp(
             base_text,
             {
-                **temperature_mdp_overrides(base_text, args.temperature),
+                **temperature_mdp_overrides(base_text, temperature),
                 **soft_core_mdp_settings(coulomb=False),
                 "free-energy": "yes",
                 "init-lambda-state": 0,
@@ -322,7 +358,12 @@ def run(args):
         cwd=topology.parent,
     )
 
-    processed_topology.write_text(normalize_topology(processed_topology.read_text()))
+    processed_text, unified_constraints = _constrained_topology(
+        args,
+        normalize_topology(processed_topology.read_text()),
+        outdir / "preprocess.tpr",
+    )
+    processed_topology.write_text(processed_text)
     underlined_topology = outdir / "hot.top"
     hot = _mark_hot_region(
         args,
@@ -363,7 +404,7 @@ def run(args):
             render_fep_mdp(
                 base_text,
                 {
-                    **temperature_mdp_overrides(base_text, args.temperature),
+                    **temperature_mdp_overrides(base_text, temperature),
                     **soft_core_mdp_settings(coulomb=False),
                     "free-energy": "yes",
                     "init-lambda-state": state,
@@ -426,7 +467,7 @@ def run(args):
         "b_structure": str(b_structure) if b_structure is not None else None,
         "deffnm": args.deffnm,
         "prepared": not args.no_tpr,
-        "physical_temperature": args.temperature,
+        "physical_temperature": temperature,
         "maximum_rest_temperature": args.max_temperature,
         "hot_atom_indices": [index + 1 for index in hot],
         "lambda_components": schedule,
@@ -435,6 +476,7 @@ def run(args):
         "plumed_executable": args.plumed,
         "gmx_executable": args.gmx,
         "hrex": True,
+        "unified_constraints": unified_constraints,
         "windows": windows,
     }
     (outdir / FEP_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")

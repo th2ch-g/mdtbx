@@ -2,6 +2,10 @@ import json
 import math
 from pathlib import Path
 
+from ..logger import generate_logger
+
+LOGGER = generate_logger(__name__)
+
 FEP_MANIFEST = "fep_manifest.json"
 FEP_SCHEMA_VERSION = 1
 KJ_TO_KCAL = 1.0 / 4.184
@@ -83,6 +87,31 @@ def render_fep_mdp(base_text, settings, *, remove_prefixes=()):
         if normalized_key not in emitted:
             lines.append(f"{output_key:<24} = {output_value}\n")
     return "".join(lines)
+
+
+def resolve_temperature(texts, requested=None):
+    """Return the single temperature of MDP texts, or the requested one."""
+    found = set()
+    for text in texts:
+        for line in text.splitlines():
+            key, separator, value = line.partition(";")[0].partition("=")
+            if separator and _normalize_mdp_key(key) == "ref-t":
+                found.update(float(item) for item in value.split())
+    listed = ", ".join(f"{value:g}" for value in sorted(found)) or "none"
+    if requested is None:
+        if len(found) != 1:
+            raise ValueError(
+                f"The MDP files need one common ref_t (found: {listed}); "
+                "set it there or give --temperature"
+            )
+        requested = found.pop()
+    elif found != {requested}:
+        LOGGER.warning(
+            "--temperature %g K replaces ref_t of the MDP files (%s)", requested, listed
+        )
+    if not math.isfinite(requested) or requested <= 0:
+        raise ValueError("Temperature must be positive")
+    return requested
 
 
 def temperature_mdp_overrides(base_text, temperature):

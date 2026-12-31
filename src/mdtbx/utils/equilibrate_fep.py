@@ -31,6 +31,9 @@ def add_subcmd(subparsers):
         help="Override ref_t and gen_temp in each stage [K]",
     )
     parser.add_argument("--gmx", default="gmx_mpi")
+    parser.add_argument(
+        "--ntmpi", type=int, help="Thread-MPI ranks; needed by a gmx without MPI"
+    )
     parser.add_argument("--ntomp", type=int, default=1)
     parser.add_argument("--maxwarn", type=int, default=0)
     parser.add_argument("--gpu-offload", action="store_true")
@@ -77,6 +80,8 @@ def _gpu_options(enabled, integrator):
 def run(args):
     if args.ntomp <= 0:
         raise ValueError("--ntomp must be positive")
+    if args.ntmpi is not None and args.ntmpi <= 0:
+        raise ValueError("--ntmpi must be positive")
     if args.maxwarn < 0:
         raise ValueError("--maxwarn must be non-negative")
     topology = _existing(args.topology, "Topology")
@@ -155,6 +160,7 @@ def run(args):
             "stage",
             "-ntomp",
             str(args.ntomp),
+            *(["-ntmpi", str(args.ntmpi)] if args.ntmpi is not None else []),
             *_gpu_options(args.gpu_offload, integrator),
         ]
         run_cmd(mdrun, cwd=stage_dir)

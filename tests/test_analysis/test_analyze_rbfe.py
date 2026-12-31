@@ -24,7 +24,8 @@ def test_calculate_uses_complex_minus_solvent_and_ki_ratio():
     assert result["experimental_uncertainty_kj_mol"] == pytest.approx(1.0008, abs=1e-4)
 
 
-def test_legs_at_different_temperatures_are_rejected(tmp_path):
+@pytest.mark.parametrize("requested", [300.0, None])
+def test_legs_at_different_temperatures_are_rejected(tmp_path, requested):
     import json
     from types import SimpleNamespace
 
@@ -43,7 +44,7 @@ def test_legs_at_different_temperatures_are_rejected(tmp_path):
     args = SimpleNamespace(
         complex=tmp_path / "complex.json",
         solvent=tmp_path / "solvent.json",
-        temperature=300.0,
+        temperature=requested,
     )
 
     with pytest.raises(ValueError, match="solvent leg was run at 310"):

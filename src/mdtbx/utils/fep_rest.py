@@ -350,6 +350,56 @@ def hot_global_indices(topology_text):
     return sorted(output)
 
 
+def perturbed_constraints(dump):
+    """Return {(molecule type, i, j): (nm in A, nm in B)} from a TPR dump.
+
+    Atom numbers start at one within the molecule type.
+    """
+    lengths = {
+        number: (float(a), float(b))
+        for number, a, b in re.findall(
+            r"functype\[(\d+)\]=CONSTR(?:NC)?, dA=\s*(\S+), dB=\s*(\S+)", dump
+        )
+        if float(a) != float(b)
+    }
+    found = {}
+    for section in re.split(r"\n\s+moltype \(\d+\):", dump)[1:]:
+        name = re.search(r'name="([^"]*)"', section)[1]
+        for number, i, j in re.findall(
+            r"type=(\d+) \(CONSTR(?:NC)?\)\s+(\d+)\s+(\d+)", section
+        ):
+            if number in lengths:
+                found[name, int(i) + 1, int(j) + 1] = lengths[number]
+    return found
+
+
+def unify_constraint_lengths(topology_text, constraints):
+    """Give the listed bonds the state-A length in state B."""
+    lines = topology_text.splitlines(keepends=True)
+    remaining = {(name, frozenset(pair)) for name, *pair in constraints}
+    section = molecule = None
+    for number, line in enumerate(lines):
+        fields = _line_fields(line)
+        if not fields:
+            continue
+        if (header := _section_name(line)) is not None:
+            section = header
+        elif section == "moleculetype":
+            molecule, section = fields[0], None
+        elif section in {"bonds", "constraints"}:
+            key = (molecule, frozenset(int(atom) for atom in fields[:2]))
+            b_length = 5 if section == "bonds" else 4
+            if key in remaining and len(fields) > b_length:
+                fields[b_length] = fields[3]
+                lines[number] = _replace_fields(line, fields)
+                remaining.discard(key)
+    if remaining:
+        raise ValueError(
+            f"Constraint parameters not found in the topology: {remaining}"
+        )
+    return "".join(lines)
+
+
 def unify_fep_rest_charges(
     topology_text,
     *,

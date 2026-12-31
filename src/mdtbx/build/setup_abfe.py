@@ -14,7 +14,7 @@ from ..utils.abfe import (
     select_trajectory_boresch_anchors,
     write_anchor_index,
 )
-from ..utils.fep import render_fep_mdp, temperature_mdp_overrides
+from ..utils.fep import render_fep_mdp, resolve_temperature, temperature_mdp_overrides
 from ..utils.fep_schedule import load_optimized_schedule
 from ..utils.parse_top import molecule_blocks
 from ..utils.proc import run_cmd
@@ -105,7 +105,9 @@ def add_subcmd(subparsers):
         help="Dihedral restraint spring [kJ/mol/rad^2]",
     )
     parser.add_argument(
-        "--temperature", type=float, default=300.0, help="Temperature [K]"
+        "--temperature",
+        type=float,
+        help="Temperature [K]; default: ref_t of the MDP files",
     )
     parser.add_argument(
         "--lj-pme-comb-rule",
@@ -218,8 +220,6 @@ def _linspace(count):
 
 
 def run(args):
-    if args.temperature <= 0:
-        raise ValueError("--temperature must be positive")
     if args.nstdhdl <= 0:
         raise ValueError("--nstdhdl must be positive")
     if args.maxwarn < 0:
@@ -235,6 +235,9 @@ def run(args):
     )
     solvent_mdp = (
         _existing(args.solvent_mdp, "Solvent MDP") if args.solvent_mdp else common_mdp
+    )
+    temperature = resolve_temperature(
+        (complex_mdp.read_text(), solvent_mdp.read_text()), args.temperature
     )
     complex_topology = _existing(args.complex_topology, "Complex topology")
     complex_structure = _existing(args.complex_structure, "Complex structure")
@@ -409,7 +412,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     complex_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
                 **restrained_settings,
             },
@@ -424,7 +427,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     complex_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
                 **release_settings,
             },
@@ -439,7 +442,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     solvent_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
             },
             remove_prefixes=("pull",),
@@ -559,7 +562,7 @@ def run(args):
     manifest = {
         "schema_version": ABFE_SCHEMA_VERSION,
         "workflow": "abfe",
-        "temperature": args.temperature,
+        "temperature": temperature,
         "molecule_type": args.moltype,
         "anchors": anchors,
         "geometry": geometry,

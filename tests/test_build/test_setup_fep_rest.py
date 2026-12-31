@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from mdtbx.build import setup_fep_rest
 from mdtbx.utils.fep_schedule import components_from_coordinates
 
@@ -59,6 +61,7 @@ def _args(tmp_path, **overrides):
         "plumed": "plumed",
         "maxwarn": 0,
         "no_tpr": False,
+        "unify_constraint_lengths": False,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -189,3 +192,45 @@ def test_run_uses_optimized_schedule_replica_count(tmp_path, monkeypatch):
     assert len(manifest["windows"]) == 5
     assert manifest["lambda_components"]["coordinates"] == coordinates
     assert manifest["schedule_source"] == str(schedule.resolve())
+
+
+CONSTRAINT_DUMP = b"""
+topology:
+         functype[0]=CONSTR, dA= 1.09690003e-01, dB= 1.09619997e-01
+         functype[1]=CONSTR, dA= 9.72499996e-02, dB= 9.72499996e-02
+   moltype (0):
+      name="LIG"
+            0 type=0 (CONSTR)   0   1
+"""
+
+
+@pytest.mark.parametrize("unify", [False, True])
+def test_constraints_that_change_length_are_found_before_running(
+    tmp_path, monkeypatch, unify
+):
+    bonded = DUAL_TOPOLOGY.replace(
+        "[ system ]", "[ bonds ]\n1 2 1 0.10969 288043 0.10962 288905\n[ system ]"
+    )
+
+    def fake_run_cmd(command, **kwargs):
+        if command[1] == "grompp":
+            Path(command[command.index("-o") + 1]).write_text("tpr")
+            if "-pp" in command:
+                source = Path(command[command.index("-p") + 1])
+                Path(command[command.index("-pp") + 1]).write_text(source.read_text())
+        elif command[1] == "partial_tempering":
+            kwargs["stdout"].write(kwargs["stdin"].read())
+        elif command[1] == "dump":
+            return SimpleNamespace(stdout=CONSTRAINT_DUMP)
+
+    monkeypatch.setattr(setup_fep_rest, "run_cmd", fake_run_cmd)
+    args = _args(tmp_path, unify_constraint_lengths=unify)
+    Path(args.topology).write_text(bonded)
+    if not unify:
+        with pytest.raises(ValueError, match="LIG 1-2 .0.10969 to 0.10962 nm"):
+            setup_fep_rest.run(args)
+        return
+    manifest = setup_fep_rest.run(args)
+    assert manifest["unified_constraints"][0]["atoms"] == [1, 2]
+    topology = (tmp_path / "fep_rest/lambda_003/fep_rest.top").read_text()
+    assert "1 2 1 0.10969 288043 0.10969 288905" in topology

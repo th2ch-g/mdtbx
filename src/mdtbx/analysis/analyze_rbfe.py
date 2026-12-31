@@ -24,7 +24,11 @@ def add_subcmd(subparsers):
     parser.add_argument("--ki-b", required=True, type=float)
     parser.add_argument("--ki-b-error", required=True, type=float)
     parser.add_argument("--ki-unit", default="uM")
-    parser.add_argument("--temperature", default=300.0, type=float)
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        help="Expected temperature [K]; default: the one both legs record",
+    )
     parser.add_argument("--ligand-a", required=True)
     parser.add_argument("--ligand-b", required=True)
     parser.add_argument("-o", "--output", default="rbfe_result.json")
@@ -93,13 +97,16 @@ def run(args):
     solvent_path, solvent_data, solvent_delta_g, solvent_uncertainty = _result(
         args.solvent
     )
+    temperature = args.temperature
     for label, data in (("complex", complex_data), ("solvent", solvent_data)):
         recorded = data.get("temperature_k")
         if recorded is None:
             raise ValueError(f"The {label} result does not record its temperature")
-        if not math.isclose(float(recorded), args.temperature, abs_tol=0.01):
+        if temperature is None:
+            temperature = float(recorded)
+        if not math.isclose(float(recorded), temperature, abs_tol=0.01):
             raise ValueError(
-                f"The {label} leg was run at {recorded} K, not {args.temperature} K"
+                f"The {label} leg was run at {recorded} K, not {temperature} K"
             )
     values = calculate(
         complex_delta_g,
@@ -110,14 +117,14 @@ def run(args):
         args.ki_a_error,
         args.ki_b,
         args.ki_b_error,
-        args.temperature,
+        temperature,
     )
     output = {
         "schema_version": 1,
         "workflow": "rbfe",
         "direction": f"{args.ligand_a}->{args.ligand_b}",
         "definition": "DeltaG_complex(A->B) - DeltaG_solvent(A->B)",
-        "temperature_k": args.temperature,
+        "temperature_k": temperature,
         "complex": {
             "path": str(complex_path),
             "delta_g_kj_mol": complex_delta_g,

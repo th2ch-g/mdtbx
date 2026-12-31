@@ -7,6 +7,7 @@ from mdtbx.utils.fep import (
     build_lambda_schedule,
     load_fep_manifest,
     render_fep_mdp,
+    resolve_temperature,
     temperature_mdp_overrides,
 )
 
@@ -142,3 +143,14 @@ def test_time_dependent_lambda_settings_are_removed():
     assert "delta" not in text
     assert "init-lambda " not in text
     assert "dt = 0.002" in text
+
+
+def test_temperature_comes_from_the_mdp_unless_requested(caplog):
+    text = "ref_t = 310 310 ; two groups\n"
+    assert resolve_temperature([text, "ref-t = 310\n"]) == 310.0
+    assert resolve_temperature([text], 310.0) == 310.0
+    with pytest.raises(ValueError, match="300, 310"):
+        resolve_temperature([text, "ref-t = 300\n"])
+    with pytest.raises(ValueError, match="none"):
+        resolve_temperature(["integrator = sd\n"])
+    assert resolve_temperature([text], 300.0) == 300.0

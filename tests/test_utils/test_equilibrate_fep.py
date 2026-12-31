@@ -35,6 +35,7 @@ def test_run_executes_stages_in_order(tmp_path, monkeypatch):
             lambda_state=0,
             temperature=300.0,
             gmx="gmx_mpi",
+            ntmpi=None,
             ntomp=1,
             maxwarn=0,
             gpu_offload=True,
