@@ -1,54 +1,44 @@
-#!/bin/bash
-set -e
-
+#!/usr/bin/env bash
+NAME="GROMACS with CP2K"
 VERSION="2025.1"
-INSTALL_PREFIX="${PWD}/gromacs-${VERSION}/"
-thread=12
-# shellcheck disable=SC2034
-SIMD="AVX_512"
+SHA256="0adf621a80fd8043f8defec84ce02811c0cdf42a052232890932d81f25c4d28a" # pragma: allowlist secret
+SUMMARY="GROMACS linked to libcp2k, for QM/MM. CPU only, double precision."
+# shellcheck source=install_scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# shellcheck source=install_scripts/gromacs_common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/gromacs_common.sh"
 
-FFT_LIB="/path/to/fftw-3.3.10/lib/libfftw3.la"
-FFT_INCLUDE="/path/to/fftw-3.3.10/include"
-BLRS_USER="/path/to/openblas-0.3.21/lib/libopenblas_zenp-r0.3.21.a"
-LAPACK_USER="/path/to/scalapack-2.2.1/lib/libscalapack.a"
-CP2K_DIR="/path/to/cp2k/2023.1/lib/rccs/psmp/"
+CP2K_DIR=""
+EXTRA_HELP="
+CP2K options:
+  --cp2k-dir DIR     directory with libcp2k.a or libcp2k.so (required)
+  --simd LEVEL       GMX_SIMD, for example AVX2_256; default: this CPU
 
-# source /home/apps/Modules/init/bash
-# module purge
-# module load cmake gcc cuda
+Give the FFTW, BLAS, and LAPACK that CP2K was built with after --, for example
+  -- -DFFTW_LIBRARY=... -DFFTW_INCLUDE_DIR=... -DGMX_BLAS_USER=... \\
+     -DGMX_LAPACK_USER=... -DCP2K_LINKER_FLAGS=\"...\""
+parse_option() {
+    case "$1" in
+        --cp2k-dir) CP2K_DIR="$(directory "${2:-}")" ;;
+        --simd) SIMD="${2:?--simd needs a value}" ;;
+        *) return 1 ;;
+    esac
+}
 
-URL="https://ftp.gromacs.org/gromacs/gromacs-${VERSION}.tar.gz"
-wget $URL
-tar -zxvf gromacs-${VERSION}.tar.gz
-rm -f gromacs-${VERSION}.tar.gz
-cd gromacs-${VERSION}
-mkdir build
-cd build
-
-# see compiling option in https://manual.gromacs.org/current/install-guide/index.html
-
-cmake .. \
+parse_arguments "$@"
+GPU=OFF
+DOUBLE=ON
+compgen -G "$CP2K_DIR/libcp2k.*" > /dev/null ||
+    fail "No libcp2k in --cp2k-dir '$CP2K_DIR'"
+begin
+need mpicc mpic++
+gromacs_fetch
+gromacs_build gmx_mpi_d \
     -DGMX_MPI=ON \
-    -DCMAKE_INSTALL_PREFIX=$INSTALL_PREFIX \
-    -DGMX_GPU=OFF \
-    -DGMX_FFT_LIBRARY=fftw3 \
-    -DGMX_BUILD_OWN_FFTW=ON \
-    -DCMAKE_C_COMPILER=mpicc \
-    -DCMAKE_CXX_COMPILER=mpic++ \
     -DBUILD_SHARED_LIBS=OFF \
     -DGMXAPI=OFF \
     -DGMX_INSTALL_NBLIB_API=OFF \
-    -DGMX_DOUBLE=ON \
-    -DGMX_FFT_LIBRARY=fftw3 \
-    -DFFTWF_LIBRARY=$FFT_LIB \
-    -DFFTWF_INCLUDE_DIR=$FFT_INCLUDE \
-    -DGMX_BLAS_USER=$BLRS_USER \
-    -DGMX_LAPACK_USER=$LAPACK_USER \
     -DGMX_CP2K=ON \
-    -DCP2K_DIR=$CP2K_DIR
-
-make -j $thread
-# make check -j $thread
-make install -j $thread
-
-echo "done"
+    -DCP2K_DIR="$CP2K_DIR" \
+    -DCMAKE_C_COMPILER=mpicc \
+    -DCMAKE_CXX_COMPILER=mpic++
