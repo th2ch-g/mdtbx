@@ -1,0 +1,74 @@
+---
+name: md-fep
+description: Calculate free energies with GROMACS and mdtbx - solvation or decoupling FEP, FEP/REST, relative (RBFE) and absolute (ABFE) binding free energies - including lambda schedules, replica exchange, BAR analysis, and convergence. Use for any alchemical free-energy calculation.
+---
+
+# Alchemical free energy
+
+Agree with `md-plan` first on: the thermodynamic cycle and its sign, the net
+charge change, temperature, windows, time per window, discarded time, and the
+number of independent repeats.
+
+| question                                | commands                                                                                                                          |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| solvation, or one decoupling leg        | `setup_fep`, `run_fep`, `analyze_fep`                                                                                             |
+| relative binding of two similar ligands | `pmx_ligand_hybrid`, `assemble_hybrid_system`, `equilibrate_fep`, `setup_fep_rest`, `run_fep`, `analyze_fep_rest`, `analyze_rbfe` |
+| absolute binding                        | `setup_abfe`, `run_abfe`, `analyze_abfe`                                                                                          |
+| poor exchange between neighbours        | `optimize_fep_schedule`                                                                                                           |
+
+Details: `references/relative.md` and `references/absolute.md`.
+
+## Solvation or decoupling
+
+```bash
+mdtbx setup_fep -f prd.mdp -p gmx.top -c equilibrated.gro --checkpoint equilibrated.cpt \
+    --mode decouple --moltype LIG --gmx GMX -o fep
+mdtbx run_fep --path fep --ntmpi 1 --ntomp 8 --gmx GMX
+mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
+```
+
+- The structure must be equilibrated. The MDP sets everything except lambdas.
+- `decouple` removes charges, then van der Waals. ΔG is for _removing_ the
+  molecule from the solvent; ΔG of solvation is its negative.
+- `-b` is in ps, per window.
+- `run_fep --nsteps` after a checkpoint means additional steps.
+- `--multidir --replex 1000` needs a GROMACS with MPI and one rank per window:
+  add `--mpi-launcher 'mpirun -np {ntmpi}'` or the `srun` equivalent.
+
+## Checks, besides md-check
+
+1. Windows differ only in lambda. Any other difference stops the work:
+
+   ```bash
+   mdtbx cmd python SKILL(md-check)/scripts/compare.py fep/lambda_*/fep.tpr --expect init-lambda-state
+   ```
+
+   For replica directories of `setup_fep_rest` add nothing else: REST scaling is
+   in the topology, not in the parameters.
+
+2. Every window finished (`facts.py -g`), and the same time was discarded from
+   each.
+3. Neighbouring windows overlap: read the per-pair ΔG, its error, and the
+   histograms in `bar_histogram.xvg`. A pair whose histograms do not overlap has
+   a meaningless error estimate, however small.
+4. Forward and block estimates agree (`--convergence-blocks`).
+5. Independent repeats agree. The BAR error of one run is a lower bound.
+6. A cycle that must close, closes.
+
+Too little overlap: add windows there, or feed the exchange probabilities to
+`optimize_fep_schedule` and pass its JSON to `--schedule`. Replica exchange does
+not repair missing overlap.
+
+## Known traps
+
+- Do not combine `vdwtype = PME` with free energy in GROMACS 2025 or later; see
+  `references/absolute.md`. Earlier results made that way must be recalculated.
+- A net charge change needs a finite-size correction (or a co-alchemical ion);
+  mdtbx does not calculate one. Ask the user.
+- `--temperature` replaces `ref_t` of the MDP. Leave it out to use the MDP.
+- Restrain or keep the ligand in place in the decoupled state; an unrestrained
+  ligand leaves the site and the result has no defined standard state.
+
+Then `md-cite`. mdtbx has reproduced the hydration free energy of methane
+(10.2 ± 0.3 kJ/mol against 10.3 published for this kind of model); binding
+free energies have been tested for correct setup and arithmetic only.

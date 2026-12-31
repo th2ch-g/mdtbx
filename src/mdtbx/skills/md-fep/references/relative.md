@@ -1,0 +1,88 @@
+# Relative binding free energy
+
+ΔΔG(A→B) = ΔG(A→B, complex) − ΔG(A→B, solvent). Negative: B binds better.
+
+## 1. Hybrid ligand
+
+Needs `pmx` in an environment of its own; pass it with `--pmx`.
+
+```bash
+mdtbx gen_am1bcc -s a.sdf -r LGA -c CHARGE -o parm_a      # same for B
+mdtbx pmx_ligand_hybrid --source-a a.sdf --source-b b.sdf \
+    --parameterized-a parm_a/LGA.mol2 --parameterized-b parm_b/LGB.mol2 \
+    --structure-a parm_a/LGA.pdb --structure-b parm_b/LGB.pdb \
+    --topology-a gmx_a/gmx.top --topology-b gmx_b/gmx.top \
+    --mapping mapping.yaml --edge NAME --charge-a CHARGE --charge-b CHARGE -o hybrid
+```
+
+- A and B must already be superposed in the binding pose.
+- The topologies come from `amb2gro` of each ligand alone.
+- The mapping counts atoms from zero in the order of the source SDF files:
+
+  ```yaml
+  edges:
+    NAME:
+      ligand_a: A
+      ligand_b: B
+      atom mapping: { 0: 0, 1: 1 }
+  ```
+
+- Do not map atoms whose hybridisation, ring membership, or element changes,
+  nor a stereocentre that inverts. Show the user the mapping before continuing.
+
+## 2. Both systems
+
+Build the complex and the solvated ligand with ligand A, then exchange it:
+
+```bash
+mdtbx assemble_hybrid_system -p gmx.top -c gmx.gro --ligand-moltype LGA \
+    --ligand-resname LGA --hybrid-topology hybrid/hybrid.itp \
+    --hybrid-atomtypes hybrid/hybrid_atomtypes.itp \
+    --hybrid-structure hybrid/hybrid_a.pdb -o dual
+mdtbx equilibrate_fep -p dual/dual.top -c dual/dual.gro -f mini.mdp nvt.mdp npt.mdp \
+    --lambda-state 0 --gmx GMX -o eq0
+```
+
+`equilibrate_fep` needs `--ntmpi 1` with a GROMACS without MPI. Equilibrate
+state B too (`--lambda-state 1`) when the end states differ in shape.
+
+Check once per hybrid: at lambda 0 the van der Waals and Coulomb energies of one
+frame equal those of ligand A alone in the same coordinates (step 0, no
+constraints). Only bonded terms of the dummy atoms may differ.
+
+## 3. Run
+
+`setup_fep --mode transform` with `run_fep` and `analyze_fep` is the plain
+route. FEP/REST also heats the region around the change:
+
+```bash
+mdtbx setup_fep_rest -f prd.mdp -p dual/dual.top -c eq0/final.gro --replicas 32 \
+    --max-temperature 1200 --hot-distance 0.4 --gmx gmx_mpi -o fep_rest
+mdtbx run_fep --path fep_rest --multidir --replex 1000 --ntomp 1
+mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
+```
+
+- Needs PLUMED and a GROMACS patched with it (`md-install`).
+- The path removes the charges of vanishing atoms, changes van der Waals, then
+  adds the charges of appearing atoms. The states in between carry a small net
+  charge, and so does a scaled charged group. `grompp` warns about it. Confirm
+  that it is the only warning and that both end states are neutral, tell the
+  user, and pass `--maxwarn 1` only after approval.
+- If a constrained bond changes its length between A and B, setup stops, because
+  the analysis reruns could not be done. After approval,
+  `--unify-constraint-lengths` keeps the state-A length (typically a change below
+  0.0001 nm for X–H bonds, equal in both legs); it is listed in the manifest.
+- `--b-structure` and `--b-checkpoint` start the second half from state B.
+- Not possible with CMAP, intermolecular interactions, explicit B-state pairs,
+  or a hot region that contains only some copies of a molecule type.
+- Look at the hot region in `fep_manifest.json` before running.
+
+## 4. Combine
+
+```bash
+mdtbx analyze_rbfe --complex fep_complex/bar.json --solvent fep_solvent/bar.json \
+    --ligand-a A --ligand-b B --ki-a 10 --ki-a-error 1 --ki-b 100 --ki-b-error 10 --ki-unit nM
+```
+
+Both legs must have the same temperature; the command refuses otherwise. An
+experimental value measured as IC50 is not a Ki.

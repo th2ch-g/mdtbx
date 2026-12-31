@@ -1,0 +1,38 @@
+# Absolute binding free energy
+
+Double decoupling with Boresch restraints, five legs: ligand charges and van
+der Waals removed in solvent, the same in the restrained complex, and the
+restraint released in the coupled complex. The standard-state term (1 mol/L) is
+analytical. The result is the binding free energy; negative means binding.
+
+```bash
+mdtbx setup_abfe -f prd.mdp --complex-topology complex.top \
+    --complex-structure complex.gro --complex-checkpoint complex.cpt \
+    --solvent-topology ligand.top --solvent-structure ligand.gro \
+    --solvent-checkpoint ligand.cpt --moltype LIG \
+    --ligand-selection 'resname LIG' --anchor-trajectory complex.xtc \
+    --gmx GMX -o abfe
+mdtbx run_abfe --path abfe --ntmpi 1 --ntomp 8 --gmx GMX
+mdtbx analyze_abfe --path abfe -b 2000 --symmetry-number 1
+```
+
+- Both topologies must use the same ligand molecule type.
+- Restraint anchors decide whether the calculation works. Give
+  `--anchor-trajectory` so that they are ranked by fluctuation, or choose them
+  with `--anchors` (atom numbers from 1: three of the receptor, three of the
+  ligand). Reject anchors in flexible loops and angles near 0° or 180°. Show the
+  user the chosen atoms and geometry from `abfe_manifest.json`.
+- Long-range dispersion: the default is LJ-PME in all legs. **GROMACS 2025.1 to
+  2026.3 give wrong energies when LJ-PME is combined with free energy** (tens of
+  kJ/mol); 2022.5, 2023.3, and 2024.5 are correct. mdtbx refuses the wrong
+  combination. Ask the user to choose: an older GROMACS, or `--dispersion
+correction` (cut-off with `DispCorr = EnerPres`), which runs on the GPU and
+  is much faster but assumes a uniform medium around the ligand.
+- `--lj-pme-comb-rule Geometric` only for OPLS-type force fields.
+- `--symmetry-number` is that of the ligand orientations the restraint
+  excludes; ask when it is not obvious.
+- A charged ligand needs `--correction NAME VALUE ERROR` (kJ/mol, signed) from an
+  external finite-size calculation.
+- Compare each leg between repeats, not only the total. A large error in the
+  van der Waals leg of the complex usually means water or a side chain has not
+  filled the site.
