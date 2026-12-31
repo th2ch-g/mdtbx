@@ -1,0 +1,58 @@
+---
+name: md-analyze
+description: Process MD trajectories and compute observables such as RMSD, RMSF, distances, contacts, densities, and PCA with correct periodic-boundary handling, fitting, and convergence checks. Use for any analysis or plotting of a finished or running simulation.
+---
+
+# Analyse trajectories
+
+Use the observables, selections, and reference agreed in `protocol.yaml`. An
+additional analysis is welcome but must be labelled as such.
+
+## Prepare the trajectory
+
+1. Join segments, keeping their times. Continued segments repeat the frame at
+   each boundary; `trjcat` drops it when times are correct:
+
+   ```bash
+   mdtbx cmd gmx trjcat -f prd1.xtc prd2.xtc -o joined.xtc
+   ```
+
+   PaCS-MD cycles restart their clocks: use `mdtbx pacs_trjcat`.
+
+2. Make molecules whole, then centre, then fit. The order matters:
+
+   ```bash
+   gmx trjconv -s prd1.tpr -f joined.xtc -o whole.xtc -pbc whole
+   gmx trjconv -s prd1.tpr -f whole.xtc -o centred.xtc -center -pbc mol -ur compact
+   gmx trjconv -s prd1.tpr -f centred.xtc -o fitted.xtc -fit rot+trans
+   ```
+
+   A complex can still be split between images; put all its chains in the
+   centring group or use `-pbc cluster`, and look at the result.
+   Never fit before computing diffusion, densities, or box properties.
+
+3. Write a matching topology with the same output group and compare atom
+   counts, names, and order. Then `md-check --stage analysis`.
+
+## Compute
+
+Use MDTraj, MDAnalysis, or a `gmx` tool; see `references/observables.md` for the
+pitfalls of each quantity. PCA: `mdtbx pca`.
+
+Report units with every number. MDTraj uses nm and ps, MDAnalysis Å and ps.
+
+## Convergence
+
+- Discard equilibration by a stated criterion, not by appearance.
+- Give an uncertainty from independent replicas, or from block averages longer
+  than the autocorrelation time. Frames are not independent samples.
+- Compare halves of the trajectory and replicas with each other.
+- If it has not converged, say so. A plateau in RMSD is not proof.
+
+## Output
+
+Save the numbers (`.npy` or `.csv`), the script, and the figure together.
+Label axes with units, show uncertainty, and plot replicas separately before
+averaging. Record the frames, stride, selection, and reference used.
+
+Finish with `md-check`, then `md-cite`.

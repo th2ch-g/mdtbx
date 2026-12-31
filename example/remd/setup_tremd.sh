@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-TEMPLATE_MDP="${TEMPLATE_MDP:-${REPO_DIR}/example/mdp/solution/tremd.mdp}"
+TEMPLATE_MDP="${TEMPLATE_MDP:-${REPO_DIR}/src/mdtbx/skills/md-setup/mdp/solution/tremd.mdp}"
 SUBMIT_SCRIPT="${SUBMIT_SCRIPT:-${REPO_DIR}/example/mdrun/remd_slurm.sh}"
 STRUCTURE="${STRUCTURE:-gmx.gro}"
 TOPOLOGY="${TOPOLOGY:-gmx.top}"

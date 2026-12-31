@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-TEMPLATE_MDP="${TEMPLATE_MDP:-${REPO_DIR}/example/mdp/solution/re.mdp}"
+TEMPLATE_MDP="${TEMPLATE_MDP:-${REPO_DIR}/src/mdtbx/skills/md-setup/mdp/solution/re.mdp}"
 TEMPLATE_PLUMED="${TEMPLATE_PLUMED:-${REPO_DIR}/example/plumed/reus_dist.dat}"
 SUBMIT_SCRIPT="${SUBMIT_SCRIPT:-${REPO_DIR}/example/mdrun/remd_plumed_slurm.sh}"
 TARGETS_FILE="${TARGETS_FILE:-${SCRIPT_DIR}/reus_distances.txt}"

@@ -1,0 +1,410 @@
+"""Compare an approved protocol with what was actually built, run, or measured.
+
+  check.py approve  protocol.yaml
+  check.py evidence protocol.yaml ID --actual VALUE --command CMD --file FILE
+  check.py decide   protocol.yaml ID --actual VALUE --reason TEXT
+  check.py run      protocol.yaml --stage STAGE --facts facts.json
+
+Run `approve` and `decide` only after the user has answered. Any difference
+stops the workflow; there is no built-in tolerance.
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import math
+import sys
+from pathlib import Path
+
+import yaml
+from facts import fingerprint
+
+STAGES = ("setup", "run", "analysis")
+SOURCES = {"user", "default", "agent"}
+RESOLVED = {"match", "accepted"}
+# gmx dump prints six significant digits.
+PRINTED_PRECISION = 1e-5
+
+
+class ProtocolError(ValueError):
+    pass
+
+
+def load_protocol(path):
+    protocol = yaml.safe_load(Path(path).read_text())
+    items = protocol.get("items") if isinstance(protocol, dict) else None
+    if not isinstance(items, list) or not items:
+        raise ProtocolError("protocol has no items")
+    seen = set()
+    for item in items:
+        name = item.get("id")
+        if not name or name in seen or str(name).startswith("fixed/"):
+            raise ProtocolError(f"missing, repeated, or reserved id: {name}")
+        seen.add(name)
+        if item.get("stage") not in STAGES:
+            raise ProtocolError(f"{name}: stage must be one of {STAGES}")
+        if item.get("source") not in SOURCES:
+            raise ProtocolError(f"{name}: source must be one of {sorted(SOURCES)}")
+        if "expected" not in item:
+            raise ProtocolError(f"{name}: expected is missing")
+        check = item.get("check")
+        if check != "user" and not (
+            isinstance(check, dict)
+            and len(check) == 1
+            and set(check) <= {"code", "agent"}
+            and all(check.values())
+        ):
+            raise ProtocolError(
+                f"{name}: check must be 'user', {{code: PATH}} or {{agent: METHOD}}"
+            )
+    return protocol
+
+
+def _record_path(protocol_path):
+    return Path(protocol_path).with_suffix(".record.json")
+
+
+def load_record(protocol_path):
+    path = _record_path(protocol_path)
+    if path.exists():
+        return json.loads(path.read_text())
+    return {"approvals": [], "evidence": {}, "decisions": {}}
+
+
+def save_record(protocol_path, record):
+    path = _record_path(protocol_path)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    temporary.replace(path)
+
+
+def _items_hash(items):
+    text = json.dumps(items, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def approval_problem(protocol, record):
+    if not record["approvals"]:
+        return "the protocol has not been approved"
+    approved = record["approvals"][-1]
+    if approved["sha256"] == _items_hash(protocol["items"]):
+        return None
+    before = {item["id"]: item for item in approved["items"]}
+    now = {item["id"]: item for item in json.loads(_as_json(protocol["items"]))}
+    changed = sorted(
+        str(name)
+        for name in before.keys() | now.keys()
+        if before.get(name) != now.get(name)
+    )
+    return f"changed since the approval: {', '.join(changed)}"
+
+
+def _as_json(value):
+    return json.dumps(value, default=str, ensure_ascii=False)
+
+
+def lookup(facts, path):
+    value = facts
+    for part in str(path).split("/"):
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return None
+    return value
+
+
+def agrees(expected, actual):
+    if isinstance(expected, dict) and expected and set(expected) <= {"min", "max"}:
+        return (
+            _is_number(actual)
+            and expected.get("min", -math.inf) <= actual
+            and actual <= expected.get("max", math.inf)
+        )
+    if _is_number(expected) and _is_number(actual):
+        return math.isclose(expected, actual, rel_tol=PRINTED_PRECISION, abs_tol=0)
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(map(agrees, expected, actual))
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return expected.keys() == actual.keys() and all(
+            agrees(value, actual[key]) for key, value in expected.items()
+        )
+    if isinstance(expected, str) and isinstance(actual, str):
+        return expected.strip().lower() == actual.strip().lower()
+    return type(expected) is type(actual) and expected == actual
+
+
+def _is_number(value):
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def fixed_checks(stage, facts):
+    """Yield the checks every calculation needs: (id, expected, actual)."""
+    if stage == "setup":
+        charge = lookup(facts, "system/charge")
+        yield "charge", 0, None if charge is None else _snap(charge)
+        for kind in ("errors", "warnings"):
+            messages = lookup(facts, f"grompp/{kind}")
+            yield f"grompp-{kind}", [], messages
+        unknown = lookup(facts, "system/leaflets/unknown")
+        if unknown:
+            yield "leaflets", "every lipid assigned", unknown
+    elif stage == "run":
+        parameters = facts.get("mdp") or {}
+        minimization = str(parameters.get("integrator")) in {"steep", "cg", "l-bfgs"}
+        yield "finished", True, lookup(facts, "log/finished")
+        yield "finite", False, lookup(facts, "log/not_finite")
+        yield "lincs-warnings", 0, lookup(facts, "log/lincs_warnings")
+        if minimization:
+            yield (
+                "maximum-force",
+                {"max": parameters.get("emtol", 0)},
+                lookup(facts, "log/maximum_force"),
+            )
+        else:
+            steps = parameters.get("nsteps")
+            total = None if steps is None else steps + parameters.get("init-step", 0)
+            yield "last-step", total, lookup(facts, "log/last_step")
+    else:
+        for name in ("repeated_or_backward", "gaps"):
+            yield f"trajectory-{name}", 0, lookup(facts, f"trajectory/{name}")
+
+
+def _snap(charge):
+    """Drop the rounding noise of summed partial charges, but nothing larger."""
+    nearest = round(charge)
+    return nearest if abs(charge - nearest) < 1e-3 else charge
+
+
+def stale_sources(sources):
+    stale = []
+    for source in sources:
+        path = Path(source["path"])
+        if not path.exists() or fingerprint(path) != source["fingerprint"]:
+            stale.append(str(path))
+    return stale
+
+
+def _judge(name, expected, actual, record):
+    if actual is None or expected is None:
+        status = "unverified"
+    else:
+        status = "match" if agrees(expected, actual) else "mismatch"
+    decision = record["decisions"].get(name)
+    if (
+        status != "match"
+        and decision
+        and decision["expected"] == json.loads(_as_json(expected))
+        and decision["actual"] == json.loads(_as_json(actual))
+    ):
+        status = "accepted"
+    return status
+
+
+def evaluate(protocol, record, stage, facts):
+    rows = []
+    stale = stale_sources(facts.get("sources", []))
+    for name, expected, actual in fixed_checks(stage, facts):
+        name = f"fixed/{name}"
+        rows.append((name, "code", expected, actual, "fixed"))
+    for item in protocol["items"]:
+        if item["stage"] != stage:
+            continue
+        check, name = item["check"], item["id"]
+        actual, how = None, "user"
+        if check == "user":
+            decision = record["decisions"].get(name)
+            actual = decision["actual"] if decision else None
+        elif "code" in check:
+            how, actual = "code", lookup(facts, check["code"])
+        else:
+            how = "agent"
+            evidence = record["evidence"].get(name)
+            if evidence and not stale_sources(evidence["files"]):
+                actual = evidence["actual"]
+        rows.append((name, how, item["expected"], actual, item["source"]))
+    results = [
+        {
+            "id": name,
+            "checked_by": how,
+            "source": source,
+            "expected": expected,
+            "actual": actual,
+            "status": _judge(name, expected, actual, record),
+        }
+        for name, how, expected, actual, source in rows
+    ]
+    return results, stale
+
+
+def report(results):
+    lines = [
+        "| status | item | expected | actual | checked by | chosen by |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    order = {"mismatch": 0, "unverified": 1, "accepted": 2, "match": 3}
+    for row in sorted(results, key=lambda item: order[item["status"]]):
+        cells = [
+            row["status"],
+            row["id"],
+            _as_json(row["expected"]),
+            "—" if row["actual"] is None else _as_json(row["actual"]),
+            row["checked_by"],
+            row["source"],
+        ]
+        lines.append(
+            "| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |"
+        )
+    return "\n".join(lines)
+
+
+def show(results):
+    """Print a coloured table on a terminal and Markdown elsewhere."""
+    from rich.box import ROUNDED
+    from rich.console import Console
+    from rich.table import Table
+    from rich.text import Text
+
+    console = Console()
+    if not console.is_terminal:
+        print(report(results))
+        return
+    styles = {
+        "mismatch": ("✖", "bold red"),
+        "unverified": ("?", "bold yellow"),
+        "accepted": ("◆", "cyan"),
+        "match": ("✔", "green"),
+    }
+    table = Table(box=ROUNDED, header_style="bold")
+    for name in ("status", "item", "expected", "actual", "checked by", "chosen by"):
+        table.add_column(name, overflow="fold")
+    order = list(styles)
+    for row in sorted(results, key=lambda item: order.index(item["status"])):
+        symbol, style = styles[row["status"]]
+        table.add_row(
+            Text(f"{symbol} {row['status']}", style=style),
+            *(
+                Text(text)
+                for text in (
+                    row["id"],
+                    _as_json(row["expected"]),
+                    "—" if row["actual"] is None else _as_json(row["actual"]),
+                    row["checked_by"],
+                    row["source"],
+                )
+            ),
+        )
+    console.print(table)
+
+
+def _expected_of(protocol, name):
+    for item in protocol["items"]:
+        if item["id"] == name:
+            return item["expected"]
+    return None
+
+
+def _today():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("approve", "evidence", "decide", "run"):
+        command = commands.add_parser(action)
+        command.add_argument("protocol")
+        if action in {"evidence", "decide"}:
+            command.add_argument("id")
+            command.add_argument("--actual", help="value as YAML", required=True)
+        if action == "evidence":
+            command.add_argument("--command", required=True)
+            command.add_argument("--file", action="append", required=True)
+        if action == "decide":
+            command.add_argument("--reason", required=True)
+            command.add_argument(
+                "--expected", help="as YAML; needed for a fixed/ check"
+            )
+        if action == "run":
+            command.add_argument("--stage", choices=STAGES, required=True)
+            command.add_argument("--facts", required=True)
+            command.add_argument("-o", "--output", help="write the results as JSON")
+    args = parser.parse_args(argv)
+
+    protocol = load_protocol(args.protocol)
+    record = load_record(args.protocol)
+    if args.action == "approve":
+        record["approvals"].append(
+            {
+                "date": _today(),
+                "sha256": _items_hash(protocol["items"]),
+                "items": json.loads(_as_json(protocol["items"])),
+            }
+        )
+        save_record(args.protocol, record)
+        print(f"Recorded the approval of {len(protocol['items'])} items")
+        return 0
+    if args.action in {"evidence", "decide"}:
+        fixed = args.id.startswith("fixed/")
+        if not fixed and args.id not in {item["id"] for item in protocol["items"]}:
+            raise ProtocolError(f"unknown item: {args.id}")
+        entry = {"date": _today(), "actual": yaml.safe_load(args.actual)}
+        if args.action == "evidence":
+            if fixed:
+                raise ProtocolError("fixed checks take their values from facts")
+            entry["command"] = args.command
+            entry["files"] = [
+                {"path": str(Path(path).resolve()), "fingerprint": fingerprint(path)}
+                for path in args.file
+            ]
+            record["evidence"][args.id] = entry
+        else:
+            if fixed and args.expected is None:
+                raise ProtocolError("--expected is required for a fixed/ check")
+            entry["reason"] = args.reason
+            entry["expected"] = (
+                yaml.safe_load(args.expected)
+                if fixed
+                else json.loads(_as_json(_expected_of(protocol, args.id)))
+            )
+            record["decisions"][args.id] = entry
+        save_record(args.protocol, record)
+        print(f"Recorded {args.action} for {args.id}")
+        return 0
+
+    problem = approval_problem(protocol, record)
+    if problem:
+        print(f"STOP: {problem}")
+        return 1
+    facts = json.loads(Path(args.facts).read_text())
+    results, stale = evaluate(protocol, record, args.stage, facts)
+    show(results)
+    open_items = [row["id"] for row in results if row["status"] not in RESOLVED]
+    if args.output:
+        payload = {"stage": args.stage, "results": results, "stale": stale}
+        Path(args.output).write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        )
+    if stale:
+        print(f"\nSTOP: changed or missing since facts were read: {', '.join(stale)}")
+        return 1
+    if open_items:
+        print(f"\nSTOP: ask the user about: {', '.join(open_items)}")
+        return 1
+    print("\nAll items are resolved")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ProtocolError, OSError, json.JSONDecodeError, yaml.YAMLError) as error:
+        sys.exit(f"error: {error}")

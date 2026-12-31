@@ -7,13 +7,15 @@ import json
 import os
 import pkgutil
 import subprocess
+import socket
 import sys
+import time
 import warnings
 from importlib import metadata
 from pathlib import Path
 
 from . import analysis, build, cv, trajectory, utils
-from .logger import generate_logger
+from .logger import generate_logger, print_panel
 
 LOGGER = generate_logger(__name__)
 
@@ -124,13 +126,39 @@ def _stdout_to_stderr():
         os.close(saved)
 
 
+def _elapsed(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    minutes, seconds = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min {seconds:02d} s"
+
+
 def _run_command(args, command: str) -> int:
     if args.json and not getattr(args, "json_result", True):
         raise ValueError(f"{command} does not support --json")
-    LOGGER.info(f"{command} called")
+    started = time.monotonic()
+    framed = getattr(args, "framed_log", True)
+    if framed:
+        hidden = {"func", "json", "json_result", "debug", "framed_log", "_command"}
+        print_panel(
+            f"mdtbx {command}",
+            {key: value for key, value in vars(args).items() if key not in hidden},
+            style="cyan",
+            footer=(
+                f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {socket.gethostname()}  "
+                f"mdtbx {get_version()}\n{Path.cwd()}"
+            ),
+        )
     with _stdout_to_stderr() if args.json else contextlib.nullcontext():
         result = args.func(args)
-    LOGGER.info(f"{command} finished")
+    if framed:
+        elapsed = time.monotonic() - started
+        print_panel(
+            f"✔ {command} finished in {_elapsed(elapsed)}",
+            result if isinstance(result, dict) else {},
+            style="green",
+        )
     if args.json:
         if not isinstance(result, dict):
             raise TypeError(f"{command} returned no result")

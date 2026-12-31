@@ -1,0 +1,299 @@
+"""Deliberately wrong systems, runs, and records must stop the workflow."""
+
+import json
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+from mdtbx.utils import skill
+
+SCRIPTS = skill.available()["md-check"] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import check  # noqa: E402
+import facts as facts_module  # noqa: E402
+
+TOPOLOGY = """
+[ defaults ]
+1 2 yes 0.5 0.8333
+[ atomtypes ]
+OW 15.999 0 A 0.315 0.636
+HW 1.008 0 A 0 0
+NA 22.99 0 A 0.244 0.366
+CL 35.45 0 A 0.448 0.149
+CT 12.01 0 A 0.34 0.36
+[ moleculetype ]
+ETH 3
+[ atoms ]
+1 CT 1 LIG C1 1 0.1 12.01
+2 CT 1 LIG C2 1 -0.1 12.01
+[ bonds ]
+1 2 1 0.15 200000
+#ifdef POSRES
+[ position_restraints ]
+1 1 500 500 500
+#endif
+[ moleculetype ]
+WAT 1
+[ atoms ]
+1 OW 1 WAT O 1 -0.834 15.999
+2 HW 1 WAT H1 1 0.417 1.008
+3 HW 1 WAT H2 1 0.417 1.008
+[ settles ]
+1 1 0.09572 0.15139
+[ moleculetype ]
+NA 1
+[ atoms ]
+1 NA 1 Na+ Na+ 1 1 22.99
+[ moleculetype ]
+CL 1
+[ atoms ]
+1 CL 1 Cl- Cl- 1 -1 35.45
+[ system ]
+test
+[ molecules ]
+ETH 1
+WAT 20
+NA 2
+CL {chloride}
+"""
+
+
+def _system(directory, chloride=2):
+    atoms = [("LIG", "C1", 0, 0, 0), ("LIG", "C2", 0.15, 0, 0)]
+    molecules = [atoms]
+    molecules += [
+        [
+            ("WAT", "O", 0, 0, 0),
+            ("WAT", "H1", 0.096, 0, 0),
+            ("WAT", "H2", -0.024, 0.093, 0),
+        ]
+    ] * 20
+    molecules += [[("Na+", "Na+", 0, 0, 0)]] * 2 + [
+        [("Cl-", "Cl-", 0, 0, 0)]
+    ] * chloride
+    lines, serial = [], 0
+    for number, molecule in enumerate(molecules):
+        origin = [0.3 + 0.6 * (number // 5**axis % 5) for axis in range(3)]
+        for residue, name, *offset in molecule:
+            serial += 1
+            x, y, z = (start + shift for start, shift in zip(origin, offset))
+            lines.append(
+                f"{number + 1:5d}{residue:<5}{name:>5}{serial:5d}{x:8.3f}{y:8.3f}{z:8.3f}"
+            )
+    (directory / "conf.gro").write_text(
+        f"test\n{serial}\n" + "\n".join(lines) + "\n3 3 3\n"
+    )
+    (directory / "topol.top").write_text(TOPOLOGY.format(chloride=chloride))
+    (directory / "md.mdp").write_text(
+        "integrator = md\nnsteps = 50\ndt = 0.001\ncoulombtype = PME\n"
+        "rcoulomb = 1.0\nrvdw = 1.0\ntcoupl = v-rescale\ntc-grps = System\n"
+        "tau-t = 1\nref-t = 310\ndefine = -DPOSRES\ncomm-mode = none\n"
+        "nstxout-compressed = 10\n"
+    )
+    process = subprocess.run(
+        "gmx grompp -f md.mdp -c conf.gro -r conf.gro -p topol.top -o md.tpr -maxwarn 5",
+        shell=True,
+        cwd=directory,
+        capture_output=True,
+        text=True,
+    )
+    assert process.returncode == 0, process.stderr
+    (directory / "grompp.log").write_text(process.stderr)
+
+
+def _facts(directory, *options):
+    subprocess.run(
+        [sys.executable, str(SCRIPTS / "facts.py"), "-s", "md.tpr", *options]
+        + ["-o", "facts.json"],
+        cwd=directory,
+        check=True,
+        capture_output=True,
+    )
+    return json.loads((directory / "facts.json").read_text())
+
+
+ITEMS = [
+    ("sodium", "setup", 2, {"code": "system/ions/Na+(+1)"}),
+    ("chloride", "setup", 2, {"code": "system/ions/Cl-(-1)"}),
+    ("restraints", "setup", 1, {"code": "system/restraints/atoms"}),
+    ("temperature", "run", [310], {"code": "mdp/ref-t"}),
+    ("pose", "setup", 3, {"agent": "count contacts"}),
+    ("forcefield", "setup", "suitable", "user"),
+]
+
+
+def _protocol(directory):
+    path = directory / "protocol.yaml"
+    items = [
+        {
+            "id": name,
+            "stage": stage,
+            "expected": expected,
+            "check": how,
+            "source": "user",
+        }
+        for name, stage, expected, how in ITEMS
+    ]
+    path.write_text(yaml.safe_dump({"items": items}))
+    return str(path)
+
+
+def _statuses(directory, protocol, stage="setup"):
+    output = directory / "check.json"
+    code = check.main(
+        ["run", protocol, "--stage", stage, "--facts", str(directory / "facts.json")]
+        + ["-o", str(output)]
+    )
+    results = json.loads(output.read_text())["results"]
+    return code, {row["id"]: row["status"] for row in results}
+
+
+@pytest.fixture(scope="module")
+def good(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("good")
+    _system(directory)
+    return directory
+
+
+def test_facts_describe_the_run_input(good):
+    facts = _facts(good, "--grompp-log", "grompp.log")
+    system = facts["system"]
+    assert (system["atoms"], system["water"], system["charge"]) == (66, 20, 0)
+    assert system["ions"] == {"Na+(+1)": 2, "Cl-(-1)": 2}
+    assert system["ion_molar"]["Na+(+1)"]["per_box_volume"] == pytest.approx(
+        0.123, abs=1e-3
+    )
+    assert system["restraints"]["atoms"] == 1
+    assert system["restraints"]["groups"][0]["force_constants"] == [[500, 500, 500]]
+    assert facts["mdp"]["ref-t"] == [310]
+    assert facts["mdp"]["time_ns"] == pytest.approx(5e-5)
+
+
+def test_every_item_needs_an_approval_and_a_result(good, capsys):
+    _facts(good, "--grompp-log", "grompp.log")
+    protocol = _protocol(good)
+    arguments = [
+        "run",
+        protocol,
+        "--stage",
+        "setup",
+        "--facts",
+        str(good / "facts.json"),
+    ]
+    assert check.main(arguments) == 1
+    assert "not been approved" in capsys.readouterr().out
+
+    check.main(["approve", protocol])
+    code, statuses = _statuses(good, protocol)
+    assert code == 1
+    assert statuses["sodium"] == statuses["restraints"] == "match"
+    assert statuses["pose"] == statuses["forcefield"] == "unverified"
+
+    evidence = good / "contacts.txt"
+    evidence.write_text("3")
+    check.main(
+        ["evidence", protocol, "pose", "--actual", "3", "--command", "count"]
+        + ["--file", str(evidence)]
+    )
+    check.main(
+        ["decide", protocol, "forcefield", "--actual", "suitable", "--reason", "ok"]
+    )
+    _code, statuses = _statuses(good, protocol)
+    assert statuses["pose"] == statuses["forcefield"] == "match"
+    evidence.write_text("4")
+    assert _statuses(good, protocol)[1]["pose"] == "unverified"
+
+    items = yaml.safe_load(open(protocol))
+    items["items"][0]["expected"] = 3
+    open(protocol, "w").write(yaml.safe_dump(items))
+    capsys.readouterr()
+    assert check.main(arguments) == 1
+    assert "changed since the approval: sodium" in capsys.readouterr().out
+
+
+def test_a_missing_ion_is_reported_and_a_decision_covers_only_it(tmp_path):
+    _system(tmp_path, chloride=1)
+    _facts(tmp_path, "--grompp-log", "grompp.log")
+    protocol = _protocol(tmp_path)
+    check.main(["approve", protocol])
+    code, statuses = _statuses(tmp_path, protocol)
+    assert code == 1
+    assert statuses["chloride"] == statuses["fixed/charge"] == "mismatch"
+
+    check.main(
+        ["decide", protocol, "chloride", "--actual", "1", "--reason", "accepted"]
+    )
+    assert _statuses(tmp_path, protocol)[1]["chloride"] == "accepted"
+    check.main(
+        ["decide", protocol, "chloride", "--actual", "0", "--reason", "accepted"]
+    )
+    assert _statuses(tmp_path, protocol)[1]["chloride"] == "mismatch"
+
+
+def test_changed_inputs_make_the_facts_stale(tmp_path, capsys):
+    _system(tmp_path)
+    _facts(tmp_path, "--grompp-log", "grompp.log")
+    protocol = _protocol(tmp_path)
+    check.main(["approve", protocol])
+    (tmp_path / "md.tpr").write_bytes(b"other")
+    assert _statuses(tmp_path, protocol)[0] == 1
+    assert "changed or missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("changes", "failed"),
+    [
+        ({}, set()),
+        ({"last_step": 40}, {"fixed/last-step"}),
+        ({"finished": False}, {"fixed/finished"}),
+        ({"lincs_warnings": 2}, {"fixed/lincs-warnings"}),
+        ({"not_finite": True}, {"fixed/finite"}),
+        ({"last_step": None}, {"fixed/last-step"}),
+    ],
+)
+def test_incomplete_runs_are_detected(changes, failed):
+    log = {"finished": True, "last_step": 50, "lincs_warnings": 0, "not_finite": False}
+    values = {"mdp": {"integrator": "md", "nsteps": 50}, "log": log | changes}
+    record = {"decisions": {}}
+    bad = {
+        f"fixed/{name}"
+        for name, expected, actual in check.fixed_checks("run", values)
+        if check._judge(name, expected, actual, record) != "match"
+    }
+    assert bad == failed
+
+
+@pytest.mark.parametrize(
+    ("expected", "actual", "result"),
+    [
+        (300, 300.001, True),
+        (300, 300.1, False),
+        (27, 28, False),
+        (0, 1e-9, False),
+        ({"min": 1, "max": 2}, 1.5, True),
+        ({"max": 2}, 2.1, False),
+        ({"max": 2}, "2", False),
+        ({"A": 1}, {"A": 1, "B": 1}, False),
+        ([310, 310], [310], False),
+        (True, 1, False),
+        ("PME", "pme", True),
+    ],
+)
+def test_agreement_has_no_hidden_tolerance(expected, actual, result):
+    assert check.agrees(expected, actual) is result
+
+
+def test_grompp_messages_are_collected(tmp_path):
+    path = tmp_path / "grompp.log"
+    path.write_text(
+        "NOTE 1 [file md.mdp]:\n  A note\n  on two lines\n\n"
+        "WARNING 1 [file topol.top, line 3]:\n  Bad thing\n\n"
+    )
+    result = facts_module.describe_grompp(path)
+    assert result == {
+        "notes": ["A note on two lines"],
+        "warnings": ["Bad thing"],
+        "errors": [],
+    }

@@ -23,7 +23,7 @@ def add_subcmd(subparsers):
         nargs=argparse.REMAINDER,
         help="The command and its arguments to execute.",
     )
-    parser.set_defaults(func=run, json_result=False)
+    parser.set_defaults(func=run, json_result=False, framed_log=False)
 
 
 def run(args):

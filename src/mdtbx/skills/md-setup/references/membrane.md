@@ -1,0 +1,40 @@
+# Membrane systems
+
+The input PDB must already be protonated, named, and oriented with the membrane
+normal along z.
+
+```bash
+mdtbx cmd packmol-memgen --pdb system.pdb --preoriented \
+    --lipids POPC:CHL1 --ratio 4:1 --salt --salt_c Na+ --salt_a Cl- --saltcon 0.15 \
+    --dims 120 120 200 --ffwat tip3p --ffprot ff14SB --fflip lipid21 \
+    --keepligs --notprotonate --movebadrandom --short_penalty --nloop 40 --parametrize
+```
+
+- Run it through `mdtbx cmd`: a compatibility layer removes lipids that clash
+  with sterols (headgroups included) or pass through small rings, and keeps
+  atom numbers above 99,999.
+- Drop `--preoriented` only to let MEMEMBED orient the protein, then inspect it.
+- Ligand: add `--gaff2 --ligand_param LIG.frcmod:LIG.lib`. Extra bonds or a
+  leaprc: `--leapline "..."`. Glycans: `--leapline "source leaprc.GLYCAM_06j-1"`.
+- Different leaflets: separate them with `//` in `--lipids` and `--ratio`.
+- Use the `bilayer_*_lipid.top` and matching `.crd`; there must be exactly one
+  pair, possibly named `_noclash`.
+
+The final composition is never exactly the requested ratio because whole lipids
+are removed. Read the counts per leaflet with `md-check` and ask the user.
+
+Then convert with `amb2gro` (ParmEd; ACPYPE topologies have failed with several
+restraint blocks) and write two restraint sets:
+
+```bash
+mdtbx gen_posres -p run/gmx.top -s "protein and backbone" -o run/posres
+mdtbx gen_posres -p run/gmx.top -s "resname PA or resname PC or resname OL or resname CHL" -o run/posres_lipid
+```
+
+The macros `POSRES_FC` and `POSRES_LIPID_FC` come from the mdp files in
+`mdp/membrane`. Lipid force constants fall 100, 40, 40, 20, 4, 0
+kJ mol⁻¹ nm⁻² over the six stages; those of the protein are in the files.
+Adapt the lipid selection to the residues actually present.
+
+Packmol packing is looser than CHARMM-GUI's: expect the box to shrink, and
+extend equilibration until area per lipid is stable.

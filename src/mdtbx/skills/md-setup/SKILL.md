@@ -1,0 +1,61 @@
+---
+name: md-setup
+description: Build a simulation system for GROMACS from a structure - protonation, caps, disulfides, ligand and modified-residue parameters, solvation, ions, membranes, restraints, and mdp files. Use when preparing or rebuilding inputs for an MD calculation.
+---
+
+# Set up a system
+
+Needs an approved `protocol.yaml` (`md-plan`). Work in a new directory and keep
+intermediates until the checks pass. Look up arguments with
+`mdtbx COMMAND --help`; other programs run as `mdtbx cmd PROGRAM ...`.
+
+## Soluble system
+
+1. **Protein.** Set protonation with `mdtbx cmd reduce` or `pdb2pqr`, using
+   Amber names (HID/HIE/HIP, ASH, GLH, LYN). Then
+   `mdtbx addace`, `mdtbx addnme` for termini that are not native, and
+   `mdtbx find_bond -s in.pdb -o bonds.txt -op out.pdb` for disulfides
+   (renames CYS to CYX; pass `bonds.txt` lines to `--addpostcmd`).
+   Point mutations: `mdtbx mutate`.
+2. **Ligand or modified residue.** See `references/parameters.md`.
+3. **Solvate** (Å, mol/L; a net charge is neutralised within the salt count):
+
+   ```bash
+   mdtbx build_solution -i prepared.pdb -o amber --boxsize 100 100 100 \
+       --ion_conc 0.15 --ligparam LIG.frcmod:LIG.lib
+   ```
+
+   Read `amber/leap.log` if anything is reported.
+
+4. **Convert**: `mdtbx amb2gro -p amber/leap.parm7 -x amber/leap.rst7 -o run`.
+5. **Index**: `mdtbx cmd gmx make_ndx -f run/gmx.gro -o run/index.ndx`. Name
+   custom groups explicitly and confirm their atom counts.
+6. **Restrain**: `mdtbx gen_posres -p run/gmx.top -s "protein and backbone" -o run/posres`.
+   This is mdtbx selection syntax. It fails on an empty selection.
+7. **Copy the mdp files** from `mdp/solution` in this skill and set the approved
+   values. GROMACS treats `ref_t` and `ref-t` as one option: edit the existing
+   line, never add a second.
+8. Run `grompp` for the first restrained stage without `-maxwarn`, saving its
+   output, then `md-check` with `--stage setup`.
+
+## Membrane
+
+See `references/membrane.md`.
+
+## Other needs
+
+- Buried waters: `mdtbx place_solvent` (3D-RISM)
+- Distance restraints: `mdtbx gen_distres`; its result states the mdp options
+  that activate them
+- Transfer coordinates between mol2 files: `mdtbx mv_crds_mol2`
+
+## Mistakes that do not raise an error
+
+- Selection languages differ: PyMOL for `addace`/`find_bond`/`mutate`, mdtbx
+  for `gen_posres`, MDTraj for `gen_distres` and `pca`, index-group names for
+  `gmx`. Check the number and names of the selected atoms every time.
+- Residue numbers restart per chain in PDB files but not in tleap.
+- An alternate location or a leftover crystallographic hydrogen can survive
+  into tleap. Compare the residue list before and after.
+
+Next: `md-check`, then `md-run`.

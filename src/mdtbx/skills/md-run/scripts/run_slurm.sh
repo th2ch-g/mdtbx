@@ -37,6 +37,24 @@ fail() {
     exit 1
 }
 
+banner() {
+    local line
+    printf -v line '%*s' 78 ''
+    printf '\n%s\n  %s  %s\n%s\n' "${line// /━}" "$(date '+%F %T')" "$1" "${line// /━}"
+}
+
+stage_summary() {
+    awk -v stage="$1" -v seconds="$2" '
+        /^Performance:/ {speed=$2}
+        /Maximum force[[:space:]]*=/ {force=$4}
+        END {
+            printf "  ✔ %s  %d min %02d s", stage, seconds / 60, seconds % 60
+            if (speed) printf "  %s ns/day", speed
+            if (force) printf "  Fmax %s kJ/mol/nm", force
+            print ""
+        }' "$1.log"
+}
+
 require_file() {
     [[ -f "$1" ]] || fail "File not found: $1"
 }
@@ -158,7 +176,7 @@ run_stage() {
         sha256sum --status -c "${stage}.prepared.sha256" || fail "Changed TPR inputs: $stage"
         sha256sum --status -c "${stage}.outputs.sha256" || fail "Changed completed outputs: $stage"
         validate_stage "$stage"
-        echo "Validated completed stage: $stage"
+        echo "  ✔ $stage  already complete, checksums verified"
         return
     fi
 
@@ -185,6 +203,8 @@ run_stage() {
             > "${stage}.prepared.sha256"
     fi
 
+    local started=$SECONDS
+    banner "$stage"
     if [[ "$stage" == mini && -e mini.log ]]; then
         validate_stage mini
         sha256sum mini.gro mini.log mini.mdrun.log > mini.outputs.sha256
@@ -206,6 +226,7 @@ run_stage() {
         outputs+=("${stage}.cpt")
     fi
     sha256sum "${outputs[@]}" > "${stage}.outputs.sha256"
+    stage_summary "$stage" $((SECONDS - started))
 }
 
 build_production_reference() {
@@ -253,6 +274,8 @@ build_production_reference() {
     printf '%s\n' "$reference"
 }
 
+banner "job ${SLURM_JOB_ID}  $(hostname)  ${SYSTEM_DIR}"
+"$GROMACS_BIN" --version 2> /dev/null | awk '/GROMACS version|GPU support|SIMD/ {print "  " $0}'
 run_stage mini mini.mdp gmx.gro
 run_stage eq1 eq1.mdp mini.gro
 previous_stage=eq1
@@ -279,3 +302,4 @@ for segment in $(seq 1 "$PRODUCTION_SEGMENTS"); do
         "$restraint_reference"
     previous_stage="$stage"
 done
+banner "all stages finished in $((SECONDS / 60)) min"

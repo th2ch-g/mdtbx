@@ -2,8 +2,8 @@
 
 ## T-REMD MDP templates
 
-- `example/mdp/solution/tremd.mdp`
-- `example/mdp/membrane/tremd.mdp`
+- `src/mdtbx/skills/md-setup/mdp/solution/tremd.mdp`
+- `src/mdtbx/skills/md-setup/mdp/membrane/tremd.mdp`
 
 ## Distance REUS with PLUMED
 

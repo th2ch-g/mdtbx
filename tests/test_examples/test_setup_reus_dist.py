@@ -5,7 +5,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parents[2]
 SETUP_SCRIPT = REPO_ROOT / "example" / "remd" / "setup_reus_dist.sh"
-TEMPLATE_MDP = REPO_ROOT / "example" / "mdp" / "solution" / "re.mdp"
+TEMPLATE_MDP = REPO_ROOT / "src/mdtbx/skills/md-setup/mdp" / "solution" / "re.mdp"
 TEMPLATE_PLUMED = REPO_ROOT / "example" / "plumed" / "reus_dist.dat"
 
 

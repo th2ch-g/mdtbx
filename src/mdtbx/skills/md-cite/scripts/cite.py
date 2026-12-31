@@ -1,0 +1,263 @@
+"""Work out which publications a calculation has to cite.
+
+Methods are detected from the facts written by md-check, from input files, and
+from the commands and libraries named with --used. Nothing is guessed: whatever
+cannot be matched is listed as unresolved.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+SKILL = Path(__file__).resolve().parents[1]
+STANDARD_RESIDUES = set(
+    """
+    ACE NME NHE ALA ARG ASH ASN ASP CYM CYS CYX GLH GLN GLU GLY HID HIE HIP HIS
+    HYP ILE LEU LYN LYS MET PHE PRO SER THR TRP TYR VAL DA DC DG DT A C G U
+    """.split()
+)
+WATER_MODEL_PATTERN = r"leaprc\.water\.|(tip|spc|opc)\w*\.itp"
+
+
+def read_bibliography(path):
+    text = Path(path).read_text(encoding="utf-8")
+    entries = {}
+    for block in re.split(r"(?m)^(?=@\w+\{)", text)[1:]:
+        key = re.match(r"@\w+\{([^,\s]+)", block)[1]
+        end = _entry_end(block)
+        entries[key] = block[:end]
+    return entries
+
+
+def _entry_end(block):
+    depth = 0
+    for index, character in enumerate(block):
+        depth += (character == "{") - (character == "}")
+        if character == "}" and depth == 0:
+            return index + 1
+    raise ValueError(f"unbalanced BibTeX entry: {block[:60]}")
+
+
+def _field(entry, name):
+    match = re.search(rf"(?im)^\s*{name}\s*=\s*[{{\"](.*?)[}}\"],?\s*$", entry)
+    return match[1] if match else None
+
+
+def log_citations(text):
+    """Return the references GROMACS asks for, as {doi: text}."""
+    requests = {}
+    for block in re.findall(
+        r"PLEASE READ AND CITE THE FOLLOWING REFERENCE \+*\n(.*?)\n-+ -+ --- Thank",
+        text,
+        re.DOTALL,
+    ):
+        doi = re.search(r"DOI:\s*(\S+)", block)
+        body = " ".join(block.split())
+        requests[doi[1].lower() if doi else body] = body
+    return requests
+
+
+def used_tools(names, records):
+    used = {name.lower() for name in names}
+    for record in records:
+        for evidence in record.get("evidence", {}).values():
+            words = evidence["command"].split()
+            used |= {Path(word).name.lower() for word in words}
+    return used
+
+
+def system_features(facts):
+    system = facts.get("system", {})
+    residues = set(system.get("residues", {}))
+    ions = {name.partition("(")[0] for name in system.get("ions", {})}
+    features = set()
+    if system.get("water"):
+        features.add("water")
+    if ions:
+        features.add("ions")
+    lipids = {
+        name for label in system.get("lipids", {}) for name in label.split("-") if name
+    }
+    if lipids:
+        features.add("lipids")
+    if residues - STANDARD_RESIDUES - ions - lipids:
+        features.add("nonstandard")
+    return features, residues
+
+
+def _matches(when, facts, inputs, used):
+    """Return the evidence for a method, or None when a condition fails."""
+    evidence = []
+    features, residues = system_features(facts)
+    for kind, wanted in when.items():
+        if kind == "mdp":
+            for key, pattern in wanted.items():
+                value = str(facts.get("mdp", {}).get(key, ""))
+                if not re.fullmatch(pattern, value, re.IGNORECASE):
+                    return None
+                evidence.append(f"{key} = {value} (TPR)")
+        elif kind == "input":
+            hits = [
+                (name, match[0])
+                for name, text in inputs.items()
+                if (match := re.search(wanted, text, re.IGNORECASE))
+            ]
+            if not hits:
+                return None
+            evidence.append(f"{hits[0][1]} in {hits[0][0]}")
+        elif kind == "residues":
+            hits = sorted(name for name in residues if re.fullmatch(wanted, name))
+            if not hits:
+                return None
+            evidence.append(f"residues {', '.join(hits)}")
+        elif kind == "system":
+            if wanted not in features:
+                return None
+            evidence.append(f"{wanted} in the system")
+        elif kind == "used":
+            hits = sorted(
+                name for name in used if re.fullmatch(wanted, name, re.IGNORECASE)
+            )
+            if not hits:
+                return None
+            evidence.append(f"used {', '.join(hits)}")
+        else:
+            raise ValueError(f"unknown condition: {kind}")
+    return evidence
+
+
+def detect(methods, all_facts, inputs, used):
+    found = []
+    for method in methods:
+        for facts in all_facts or [{}]:
+            evidence = _matches(method["when"], facts, inputs, used)
+            if evidence:
+                found.append({**method, "evidence": evidence})
+                break
+    return found
+
+
+def unresolved(methods, all_facts, inputs, declared):
+    """Name what the calculation used but no method covers."""
+    problems = []
+    for facts in all_facts:
+        for key in ("tcoupl", "pcoupl", "coulombtype", "constraint-algorithm"):
+            value = str(facts.get("mdp", {}).get(key, "No"))
+            patterns = [
+                method["when"]["mdp"][key]
+                for method in methods
+                if key in method["when"].get("mdp", {})
+            ]
+            if value.lower() not in {"no", "cut-off", "none"} and not any(
+                re.fullmatch(pattern, value, re.IGNORECASE) for pattern in patterns
+            ):
+                problems.append(f"{key} = {value} has no known reference")
+        features, _residues = system_features(facts)
+        text = "\n".join(inputs.values())
+        for feature, pattern in (
+            ("water", WATER_MODEL_PATTERN),
+            ("lipids", r"lipid\d\d|charmm"),
+            ("nonstandard", r"gaff|charmm|GLYCAM"),
+        ):
+            if feature in features and not re.search(pattern, text, re.IGNORECASE):
+                problems.append(f"the force field of {feature} was not identified")
+    for name in declared:
+        if not any(
+            re.fullmatch(method["when"]["used"], name, re.IGNORECASE)
+            for method in methods
+            if "used" in method["when"]
+        ):
+            problems.append(f"{name} has no known reference")
+    return list(dict.fromkeys(problems))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--facts", nargs="+", default=[], help="md-check facts JSON")
+    parser.add_argument("--log", nargs="+", default=[], help="mdrun logs")
+    parser.add_argument(
+        "--input", nargs="+", default=[], help="tleap, topology, PLUMED, or QM files"
+    )
+    parser.add_argument(
+        "--record", nargs="+", default=[], help="protocol.record.json files"
+    )
+    parser.add_argument(
+        "--used", nargs="+", default=[], help="mdtbx commands and libraries used"
+    )
+    parser.add_argument("-o", "--outdir", default=".")
+    args = parser.parse_args()
+
+    methods = yaml.safe_load((SKILL / "methods.yaml").read_text(encoding="utf-8"))
+    bibliography = read_bibliography(SKILL / "reference.bib")
+    all_facts = [json.loads(Path(path).read_text()) for path in args.facts]
+    inputs = {
+        path: Path(path).read_text(errors="replace") for path in args.input + args.log
+    }
+    records = [json.loads(Path(path).read_text()) for path in args.record]
+    found = detect(methods, all_facts, inputs, used_tools(args.used, records))
+    problems = unresolved(methods, all_facts, inputs, args.used)
+
+    by_doi = {
+        re.sub(r"^https?://(dx\.)?doi\.org/", "", doi.lower()): key
+        for key, entry in bibliography.items()
+        if (doi := _field(entry, "doi"))
+    }
+    requested = {}
+    versions = set()
+    for path in args.log:
+        requested |= log_citations(inputs[path])
+        versions |= set(re.findall(r"GROMACS version:\s+(\S+)", inputs[path]))
+    for text in inputs.values():
+        versions |= {
+            f"Gaussian {item}"
+            for item in re.findall(r"Gaussian 16:\s+\S+?-G16(Rev\w\.\d+)", text)
+        }
+    requested_keys = []
+    for doi, text in requested.items():
+        if doi in by_doi:
+            requested_keys.append(by_doi[doi])
+        else:
+            problems.append(f"requested by GROMACS but not bundled: {text}")
+
+    keys = list(
+        dict.fromkeys([key for item in found for key in item["cite"]] + requested_keys)
+    )
+    if not keys:
+        problems.append("no method was detected")
+    lines = ["# Citations", ""]
+    if versions:
+        lines += [f"Versions read from logs: {', '.join(sorted(versions))}", ""]
+    if problems:
+        lines += ["## To confirm", "", *(f"- {item}" for item in problems), ""]
+    lines += ["## Methods", "", "| method | cite | evidence |", "| --- | --- | --- |"]
+    for item in found:
+        lines.append(
+            f"| {item['method']} | {', '.join(item['cite'])} | "
+            f"{'; '.join(item['evidence'])} |"
+        )
+    if requested_keys:
+        lines.append(
+            f"| requested in the GROMACS log | {', '.join(requested_keys)} | log |"
+        )
+    lines += ["", "## References", ""]
+    for key in keys:
+        entry = bibliography[key]
+        parts = [_field(entry, name) for name in ("title", "journal", "year", "doi")]
+        lines.append(f"- `{key}`: " + ". ".join(part for part in parts if part))
+
+    outdir = Path(args.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    (outdir / "CITATIONS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (outdir / "citations.bib").write_text(
+        "\n\n".join(bibliography[key] for key in keys) + "\n", encoding="utf-8"
+    )
+    print(json.dumps({"cited": keys, "to_confirm": problems}, indent=2))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -19,7 +19,7 @@ states, sharing the intermediate state.
 
 ```bash
 pixi run mdtbx setup_fep \
-  -f example/mdp/solution/prd.mdp \
+  -f src/mdtbx/skills/md-setup/mdp/solution/prd.mdp \
   -p gmx.top \
   -c equilibrated.gro \
   --mode decouple \
@@ -42,7 +42,7 @@ For a topology that already contains A-state and B-state atom parameters, use
 
 ```bash
 pixi run mdtbx setup_fep \
-  -f example/mdp/solution/prd.mdp \
+  -f src/mdtbx/skills/md-setup/mdp/solution/prd.mdp \
   -p hybrid.top \
   -c equilibrated.gro \
   --mode transform \
