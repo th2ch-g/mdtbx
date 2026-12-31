@@ -3,19 +3,42 @@ from collections import defaultdict
 from pymol import cmd, editor
 
 
-def _protein_atom(position, selection, name):
+def _terminal_atom(selection, name, partner, pick):
+    """Return the terminal N or C that no peptide bond uses.
+
+    PyMOL's first and last follow the internal atom order, which need not be
+    the sequence order.
+    """
     expression = "polymer.protein"
     if selection:
         expression += f" and ({selection})"
-    return f"{position} ({expression} and name {name})"
+    atoms = []
+    cmd.iterate(
+        f"{expression} and name {name} and not neighbor (name {partner})",
+        "atoms.append((resv, model, index))",
+        space={"atoms": atoms},
+    )
+    if not atoms:
+        raise ValueError(f"No uncapped terminal {name} in {expression}")
+    _number, model, index = pick(atoms)
+    return f"%{model} and index {index}"
+
+
+def _attach(atom, cap):
+    # A named selection keeps pointing at the atom when removal shifts indices.
+    target = cmd.get_unused_name("_cap")
+    cmd.select(target, atom)
+    try:
+        # A hydrogen left by a builder or on NH3+ occupies the new bond.
+        cmd.remove(f"hydro and (neighbor {target})")
+        editor.attach_amino_acid(target, cap)
+    finally:
+        cmd.delete(target)
 
 
 def addace(selection: str | None = None):
     """Cap an N-terminus. Use `mdtbx addace` to write Amber atom names."""
-    nitrogen = _protein_atom("first", selection, "N")
-    # A protonated terminus has no free valence for the new bond.
-    cmd.remove(f"hydro and (neighbor ({nitrogen}))")
-    editor.attach_amino_acid(nitrogen, "ace")
+    _attach(_terminal_atom(selection, "N", "C", min), "ace")
     print("ACE added")
     cmd.rebuild()
 
@@ -27,9 +50,7 @@ def addnme(selection: str | None = None):
         oxygen += f" and ({selection})"
     cmd.remove(oxygen)
     print("OXT atoms removed")
-    carbon = _protein_atom("last", selection, "C")
-    cmd.remove(f"hydro and (neighbor ({carbon}))")
-    editor.attach_amino_acid(carbon, "nme")
+    _attach(_terminal_atom(selection, "C", "N", max), "nme")
     print("NME added")
 
 

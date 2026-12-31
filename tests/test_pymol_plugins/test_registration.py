@@ -75,9 +75,12 @@ cmd.remove("name OXT")
 for chain in "BC":
     cmd.pseudoatom(f"end_{chain}", name="OXT", chain=chain, resn="SER", pos=[50, 0, 0])
 pymol_plugins.addnme("chain A or chain D")
-print(json.dumps([cmd.count_atoms(s) for s in ("name OXT", "resn NME and name N")]))
+pymol_plugins.addace("chain A")
+queries = ("name OXT", "resn NME and name N", "resn SER and name C and neighbor resn NME",
+           "resn ALA and name N and neighbor resn ACE")
+print(json.dumps([cmd.count_atoms(query) for query in queries]))
 """)
-    assert json.loads(lines[-1]) == [2, 1]
+    assert json.loads(lines[-1]) == [2, 1, 1, 1]
 
 
 def test_renumbering_uses_elements_and_keeps_going_after_a_name_change():
