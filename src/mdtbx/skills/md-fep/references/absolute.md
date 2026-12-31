@@ -33,6 +33,9 @@ correction` (cut-off with `DispCorr = EnerPres`), which runs on the GPU and
   excludes; ask when it is not obvious.
 - A charged ligand needs `--correction NAME VALUE ERROR` (kJ/mol, signed) from an
   external finite-size calculation.
+- `Distance between pull groups ... is larger than 0.49 times the box size` in the
+  restraint leg means the ligand left the site once it was released. It does not
+  bind in this model, or the pose is wrong; a larger box does not help.
 - Compare each leg between repeats, not only the total. A large error in the
   van der Waals leg of the complex usually means water or a side chain has not
   filled the site.

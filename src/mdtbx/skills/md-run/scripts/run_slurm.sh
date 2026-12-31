@@ -80,8 +80,16 @@ if $CHECK_ONLY; then
     echo "Configuration is valid. Planned stages:"
     echo "  mini eq1 eq2 eq3 eq4 eq5 eq6"
     echo "  ${PRODUCTION_PREFIX}1..${PRODUCTION_PREFIX}${PRODUCTION_SEGMENTS}"
-    echo "GROMACS: $GROMACS_BIN"
+    awk -F '[=;]' -v segments="$PRODUCTION_SEGMENTS" '
+        {key=$1; gsub(/[[:space:]]/, "", key)}
+        key == "nsteps" {steps=$2}
+        key == "dt" {dt=$2}
+        END {printf "Production: %d x %g ns = %g ns\n", segments, steps * dt / 1000,
+            segments * steps * dt / 1000}' "${SYSTEM_DIR}/prd.mdp"
+    echo "GROMACS (not started by this check): $GROMACS_BIN"
     echo "CPU minimization: $MINIMIZATION_GROMACS_BIN"
+    ! grep -q '^#SBATCH .*CHANGE_ME' "${BASH_SOURCE[0]}" ||
+        echo "WARNING: an #SBATCH line still contains CHANGE_ME"
     echo "This script does not submit itself. Use sbatch only after reviewing it."
     exit 0
 fi

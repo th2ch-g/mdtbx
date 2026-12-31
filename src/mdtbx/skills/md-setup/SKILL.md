@@ -22,21 +22,32 @@ intermediates until the checks pass. Look up arguments with
 
    ```bash
    mdtbx build_solution -i prepared.pdb -o amber --boxsize 100 100 100 \
-       --ion_conc 0.15 --ligparam LIG.frcmod:LIG.lib
+       --ion_conc 0.15 --ligparam LIG.frcmod:LIG.lib --keepfiles
    ```
 
-   Read `amber/leap.log` if anything is reported.
+   `--keepfiles` keeps `amber/tleap.in` and `amber/leap.log`, which record the
+   force fields for `md-check` and `md-cite`. Read the log for warnings.
 
 4. **Convert**: `mdtbx amb2gro -p amber/leap.parm7 -x amber/leap.rst7 -o run`.
 5. **Index**: `mdtbx cmd gmx make_ndx -f run/gmx.gro -o run/index.ndx`. Name
    custom groups explicitly and confirm their atom counts.
 6. **Restrain**: `mdtbx gen_posres -p run/gmx.top -s "protein and backbone" -o run/posres`.
-   This is mdtbx selection syntax. It fails on an empty selection.
+   This is mdtbx selection syntax. It fails on an empty selection. Terminal caps
+   count as protein, and atoms of ACE and NME with backbone names are included;
+   agree on whether they should be.
 7. **Copy the mdp files** from `mdp/solution` in this skill and set the approved
    values. GROMACS treats `ref_t` and `ref-t` as one option: edit the existing
    line, never add a second.
-8. Run `grompp` for the first restrained stage without `-maxwarn`, saving its
-   output, then `md-check` with `--stage setup`.
+8. Run `grompp` for the first restrained stage without `-maxwarn`, then
+   `md-check` with `--stage setup`. Write outside `run/`: the run script refuses
+   stage files that it did not make.
+
+   ```bash
+   mkdir -p check
+   mdtbx cmd gmx grompp -f run/eq1.mdp -c run/gmx.gro -r run/gmx.gro \
+       -p run/gmx.top -n run/index.ndx -o check/eq1.tpr -po check/eq1.mdout.mdp \
+       > check/eq1.grompp.log 2>&1
+   ```
 
 ## Membrane
 

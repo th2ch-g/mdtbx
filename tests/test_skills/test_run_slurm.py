@@ -46,6 +46,7 @@ def test_slurm_check_requires_installer_gromacs_without_running_it(tmp_path: Pat
         *(f"{stage}.mdp" for stage in MDP_STAGES),
     ):
         (tmp_path / filename).write_text("\n")
+    (tmp_path / "prd.mdp").write_text("dt = 0.002 ; ps\nnsteps = 500000\n")
     fake_gromacs = tmp_path / "installer-gmx"
     fake_gromacs.write_text("#!/usr/bin/env bash\nexit 99\n")
     fake_gromacs.chmod(0o755)
@@ -61,6 +62,8 @@ def test_slurm_check_requires_installer_gromacs_without_running_it(tmp_path: Pat
     )
 
     assert "prd1..prd2" in result.stdout
+    assert "2 x 1 ns = 2 ns" in result.stdout
+    assert "still contains CHANGE_ME" in result.stdout
     assert not (tmp_path / "mini.tpr").exists()
 
 

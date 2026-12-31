@@ -24,6 +24,9 @@ this directory (`mdtbx skill md-check --path`).
    facts.py -s prd1.tpr -f fitted.xtc -o facts-analysis.json
    ```
 
+   The TPR and the trajectory must contain the same atoms; for a reduced
+   trajectory use the reduced TPR written in `md-analyze`.
+
    The `system` and `mdp` facts describe the TPR. For anything not covered,
    see `references/facts.md`.
 
@@ -59,6 +62,12 @@ item that could not be verified. There is no tolerance to adjust. Then
 
 Never call `approve` or `decide` on your own judgement, and never pass
 `-maxwarn` to silence `grompp`: report the warning.
+
+## A run without a protocol
+
+For an existing or unfamiliar run, extract the facts and report them as they
+are. Nothing was requested, so there is no verdict. Propose a protocol for the
+analysis if the user wants the result verified.
 
 ## Fixed checks
 

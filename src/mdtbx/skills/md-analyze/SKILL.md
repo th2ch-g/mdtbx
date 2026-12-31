@@ -27,17 +27,28 @@ additional analysis is welcome but must be labelled as such.
 2. Make molecules whole, then centre, then fit. The order matters:
 
    ```bash
-   gmx trjconv -s prd1.tpr -f joined.xtc -o whole.xtc -pbc whole
-   gmx trjconv -s prd1.tpr -f whole.xtc -o centred.xtc -center -pbc mol -ur compact
-   gmx trjconv -s prd1.tpr -f centred.xtc -o fitted.xtc -fit rot+trans
+   echo System | mdtbx cmd gmx trjconv -s prd1.tpr -f joined.xtc -o whole.xtc -pbc whole
+   printf 'Protein\nSystem\n' | mdtbx cmd gmx trjconv -s prd1.tpr -f whole.xtc \
+       -o centred.xtc -center -pbc mol -ur compact
+   printf 'Backbone\nProtein\n' | mdtbx cmd gmx trjconv -s prd1.tpr -f centred.xtc \
+       -o fitted.xtc -fit rot+trans
    ```
+
+   The groups are read from standard input in the order: centre or fit, then
+   output. Add `-n index.ndx` for groups of your own.
 
    A complex can still be split between images; put all its chains in the
    centring group or use `-pbc cluster`, and look at the result.
    Never fit before computing diffusion, densities, or box properties.
 
 3. Write a matching topology with the same output group and compare atom
-   counts, names, and order. Then `md-check --stage analysis`.
+   counts, names, and order:
+
+   ```bash
+   echo Protein | mdtbx cmd gmx convert-tpr -s prd1.tpr -o fitted.tpr
+   ```
+
+   Then `md-check --stage analysis`.
 
 ## Compute
 
