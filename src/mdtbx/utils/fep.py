@@ -147,21 +147,24 @@ def uses_lj_pme(mdp_text):
 
 
 def require_correct_lj_pme(gmx, mdp_texts):
-    """Refuse GROMACS releases whose LJ-PME energies are wrong with free energy.
+    """Refuse GROMACS releases that fail with LJ-PME and free energy.
 
-    GROMACS issue 5716: present in 2025.0 to 2026.4, fixed in 2025.6 and 2026.5.
+    Decoupling ethanol in water changes the energy of one frame by 28.8 kJ/mol,
+    calculated without free-energy code. 2023.3 and 2024.5 reproduce it. Tested
+    releases from 2025.1 to 2026.3 give 75.8 or diverge, and so does 2025.6
+    (75.8) although its notes list a fix (issue 5716). 2022.5 gives the right
+    energy but crashes at intermediate states.
     """
     if not any(uses_lj_pme(text) for text in mdp_texts):
         return
     output = run_cmd([gmx, "--version"], stdout=subprocess.PIPE, text=True).stdout
-    match = re.search(r"GROMACS version:\s*((\d+)(?:\.(\d+))?\S*)", output)
+    match = re.search(r"GROMACS version:\s*((\d+)\S*)", output)
     if match is None:
         raise ValueError(f"Could not read the GROMACS version of {gmx}")
-    if int(match[3] or 0) < {2025: 6, 2026: 5}.get(int(match[2]), 0):
+    if match[2] not in {"2023", "2024"}:
         raise ValueError(
-            f"GROMACS {match[1]} calculates wrong free energies with LJ-PME "
-            "(GROMACS issue 5716). Use 2023, 2024, 2025.6, 2026.5, or later, or a "
-            "cut-off with DispCorr = EnerPres "
+            f"GROMACS {match[1]} is not reliable for free energies with LJ-PME. "
+            "Use GROMACS 2023 or 2024, or a cut-off with DispCorr = EnerPres "
             "(setup_abfe --dispersion correction)"
         )
 

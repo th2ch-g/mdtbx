@@ -165,16 +165,14 @@ def test_temperature_comes_from_the_mdp_unless_requested(caplog):
     "version, vdwtype, accepted",
     [
         ("2024.5-conda_forge", "PME", True),
-        ("2022.5-plumed_2.10.0", "PME", True),
+        ("2023.3", "PME", True),
+        ("2022.5-plumed_2.10.0", "PME", False),
         ("2025.1", "Cut-off", True),
         ("2025.1", "PME", False),
         ("2026.3-conda_forge", "pme ; long range", False),
-        ("2025.0", "PME", False),
         ("2025", "PME", False),
-        ("2025.6", "PME", True),
-        ("2026.4", "PME", False),
-        ("2026.5", "PME", True),
-        ("2027.0", "PME", True),
+        ("2025.6", "PME", False),
+        ("2026.5", "PME", False),
     ],
 )
 def test_releases_with_wrong_lj_pme_energies_are_refused(
@@ -191,5 +189,7 @@ def test_releases_with_wrong_lj_pme_energies_are_refused(
     if accepted:
         fep.require_correct_lj_pme("gmx", [mdp])
     else:
-        with pytest.raises(ValueError, match="wrong free energies with LJ-PME"):
+        with pytest.raises(
+            ValueError, match="not reliable for free energies with LJ-PME"
+        ):
             fep.require_correct_lj_pme("gmx", ["vdwtype = Cut-off", mdp])
