@@ -1,6 +1,9 @@
 Free-energy workflows
 =====================
 
+The ``md-fep`` skill is the full guide, including the checks and known traps:
+``mdtbx skill md-fep``. This page summarizes the commands.
+
 Standard FEP
 ------------
 
@@ -21,7 +24,7 @@ not the absolute final step number.
 .. code-block:: console
 
    $ pixi run mdtbx setup_fep \
-       -f example/mdp/solution/prd.mdp \
+       -f prd.mdp \
        -p gmx.top \
        -c equilibrated.gro \
        --moltype LIG \
@@ -55,7 +58,6 @@ PLUMED-patched ``gmx_mpi``, MPI, and a compatible dual-state topology.
        -p hybrid.top \
        -c equilibrated.gro \
        --replicas 32 \
-       --temperature 300 \
        --max-temperature 1200 \
        --hot-distance 0.4 \
        -o fep_rest
@@ -72,8 +74,10 @@ The charge/vdW phase boundaries remain fixed. ``analyze_fep_rest`` accepts the
 same ``--convergence-blocks`` option and reuses cached cross-Hamiltonian
 energies for every estimate.
 
-The topology restrictions and installation steps are documented in
-``example/fep/README.md``. Review the generated manifest and hot-region
+The physical temperature is taken from the MDP. Setup stops when a constrained
+bond changes its length between the states, because the reruns of the analysis
+would be refused; ``--unify-constraint-lengths`` keeps the state-A length.
+Review the generated manifest and hot-region
 selection before production. ``setup_fep_rest`` stages charge and van der
 Waals changes separately and writes soft-core van der Waals settings with
 ``sc-coul = no``. For a transformation with substantially different endpoint
@@ -125,10 +129,13 @@ Explicit one-based anchor atoms are recommended:
    $ pixi run mdtbx run_abfe --path abfe --ntomp 1
    $ pixi run mdtbx analyze_abfe --path abfe -b 2000
 
+GROMACS 2025.1 to 2026.3 give wrong energies when LJ-PME, the default of
+``setup_abfe``, is combined with free energy, so mdtbx refuses GROMACS 2025 and
+later in that case. Use GROMACS 2024 or earlier, or ``--dispersion correction``.
+
 Inspect ``abfe_manifest.json`` before running production. Charged-ligand
 finite-size corrections are not calculated automatically; supply externally
-calculated corrections to ``analyze_abfe``. See ``example/abfe/README.md`` for
-the complete cycle, result files, symmetry numbers, and corrections.
+calculated corrections to ``analyze_abfe``.
 When ``--anchor-trajectory`` is provided, explicit anchors are averaged over
 the sampled frames; automatic anchors are ranked by restraint-weighted distance,
 angle, and circular dihedral variance. Optimized schedules can be supplied per

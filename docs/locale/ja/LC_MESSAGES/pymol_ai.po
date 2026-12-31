@@ -1,0 +1,99 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C)
+# This file is distributed under the same license as the mdtbx package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2027.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: mdtbx 0.1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2027-01-01 04:19+0900\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: ja\n"
+"Language-Team: ja <LL@li.org>\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.17.0\n"
+
+#: ../../pymol_ai.rst:2
+msgid "PyMOL AI assistant"
+msgstr "PyMOL AIアシスタント"
+
+#: ../../pymol_ai.rst:4
+msgid ""
+"After running ``pixi run pymolrc``, the PyMOL plugin exposes ``claude`` "
+"and ``codex`` commands. Each command captures a temporary screenshot and "
+"compact scene metadata, requests PyMOL code, validates it, and applies it"
+" to the live session."
+msgstr ""
+"``pixi run pymolrc`` を実行すると、PyMOL pluginで ``claude`` と ``codex`` "
+"のcommandが使えます。各commandは一時的なscreenshotと簡潔なscene情報を取得し、PyMOLのcodeを生成させ、検証してから実行中のsessionに適用します。"
+
+#: ../../pymol_ai.rst:18
+msgid "Conversation behavior"
+msgstr "会話の扱い"
+
+#: ../../pymol_ai.rst:20
+msgid ""
+"Completed turns are stored only in process memory. Claude and Codex share"
+" the same history, so a request sent to one backend can refer to a result"
+" produced by the other. The history is limited to 10 turns and 24 KiB and"
+" disappears when PyMOL exits. Screenshots and scene metadata are not "
+"retained in history."
+msgstr ""
+"完了した会話はprocessのmemoryだけに保存されます。ClaudeとCodexは同じ履歴を共有するため、一方への依頼で他方の結果を参照できます。履歴は10回分、24"
+" KiBまでで、PyMOLを終了すると消えます。screenshotとscene情報は履歴に残りません。"
+
+#: ../../pymol_ai.rst:25
+msgid ""
+"All requests use one worker queue and execute in submission order. The "
+"default is asynchronous. Pass ``0`` as the second PyMOL argument to wait "
+"synchronously:"
+msgstr "全ての依頼は1つのqueueに入り、送信順に実行されます。既定は非同期です。完了を待つには、PyMOLの第2引数に ``0`` を渡します:"
+
+#: ../../pymol_ai.rst:32
+msgid ""
+"``ai_status`` shows queued, running, retrying, executing, completed, and "
+"failed jobs. ``ai_history`` prints retained completed turns; an integer "
+"argument limits the output. ``ai_clear`` clears conversation history "
+"without changing the scene or deleting job status."
+msgstr ""
+"``ai_status`` は、待機中、実行中、再試行中、適用中、完了、失敗のjobを表示します。 ``ai_history`` "
+"は保存中の完了した会話を表示し、整数の引数で件数を制限できます。 ``ai_clear`` "
+"は、sceneやjobの状態を変えずに会話履歴を消去します。"
+
+#: ../../pymol_ai.rst:38
+msgid "Safety boundary"
+msgstr "安全のための制限"
+
+#: ../../pymol_ai.rst:40
+msgid ""
+"Generated code is still auto-applied, but only commands on an explicit "
+"list run: display, selection, measurement, simple editing, and the "
+"plugin's own styles and selectors. PyMOL's command parser, which falls "
+"back to Python, is not used. Generated Python is limited to plain control"
+" flow and ``cmd.*`` calls. Expressions for ``alter``, ``iterate``, and "
+"``label`` may only do arithmetic and assignments on atom properties. "
+"Session files cannot be loaded, and ``save`` and ``png`` refuse to "
+"overwrite a file. A failed generated response is returned to the backend "
+"for correction, up to the configured attempt limit."
+msgstr ""
+"生成されたcodeは自動で適用されますが、実行できるのは許可listにあるcommandだけです。表示、選択、測定、簡単な編集と、pluginのstyleおよびselectorが含まれます。Pythonに処理を渡すPyMOLのcommand"
+" parserは使いません。生成されたPythonは、基本的な制御構文と ``cmd.*`` の呼び出しに限られます。 ``alter``、 "
+"``iterate``、 ``label`` の式では、原子の属性に対する算術と代入だけが可能です。session fileは読み込めず、 "
+"``save`` と ``png`` は既存fileを上書きしません。失敗した場合は、設定した回数まで修正をbackendに依頼します。"
+
+#: ../../pymol_ai.rst:50
+msgid ""
+"Claude runs without tools or interactive permission prompts. Codex runs "
+"with an ephemeral session, a read-only sandbox, and approvals disabled. "
+"These controls constrain the AI CLI; they do not replace review of the "
+"resulting live molecular visualization."
+msgstr ""
+"Claudeはtoolと対話的な許可要求なしで実行されます。Codexは一時sessionとread-"
+"onlyのsandboxで、承認を無効にして実行されます。これらはAI "
+"CLIを制限するものであり、できあがった分子表示の確認に代わるものではありません。"

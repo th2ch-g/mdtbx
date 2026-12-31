@@ -22,16 +22,16 @@ Start here
 Design principle
 ----------------
 
-Each subcommand performs one focused operation. Compose commands into a
-pipeline instead of expecting one command to perform an entire study:
+Skills describe how a study is done; commands do the parts where a mistake is
+easy and hard to notice. A coding agent reads the skills, combines the commands
+with GROMACS and the Python libraries of the environment, and compares every
+result with the approved conditions:
 
 .. code-block:: console
 
-   $ pixi run mdtbx addh --structure protein.pdb --output_prefix protein_h
-   $ pixi run mdtbx build_solution --input protein_h.pdb --outdir solution
-   $ pixi run mdtbx fit --file md.xtc --topology system.tpr --output fitted.xtc
-   $ pixi run mdtbx contactmap --topology system.tpr \
-       --trajectory fitted.xtc --output contactmap.npy
+   $ pixi run mdtbx skill
+   $ pixi run mdtbx build_solution --input protein.pdb --outdir solution
+   $ pixi run mdtbx amb2gro -p solution/leap.parm7 -x solution/leap.rst7 -o run
 
 .. toctree::
    :maxdepth: 2

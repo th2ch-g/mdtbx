@@ -8,16 +8,16 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mdtbx 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-07-27 01:38+0900\n"
+"POT-Creation-Date: 2027-01-01 04:19+0900\n"
 "PO-Revision-Date: 2026-07-27 00:00+0900\n"
 "Last-Translator: mdtbx contributors\n"
-"Language-Team: Japanese\n"
 "Language: ja\n"
+"Language-Team: Japanese\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=1; plural=0;\n"
-"Generated-By: Babel 2.18.0\n"
+"Generated-By: Babel 2.17.0\n"
 
 #: ../../reference/utilities.rst:2
 msgid "Utility commands"
@@ -48,54 +48,6 @@ msgid "show this help message and exit"
 msgstr "このヘルプを表示して終了する"
 
 #: ../../reference/utilities.rst:13
-msgid "convert"
-msgstr "convert"
-
-#: ../../../<autoprogram>:1
-msgid "mdtbx convert"
-msgstr "mdtbx convert"
-
-#: ../../../<autoprogram>:1
-msgid "Structure file (can be parsed in PyMOL or MDtraj)"
-msgstr "構造ファイル（PyMOLまたはMDTrajでparse可能）"
-
-#: ../../../<autoprogram>:1
-msgid "Output file path"
-msgstr "出力ファイルのパス"
-
-#: ../../../<autoprogram>:1
-msgid "Type of conversion"
-msgstr "変換形式"
-
-#: ../../reference/utilities.rst:21
-msgid "mod_mdp"
-msgstr "mod_mdp"
-
-#: ../../../<autoprogram>:1
-msgid "mdtbx mod_mdp"
-msgstr "mdtbx mod_mdp"
-
-#: ../../../<autoprogram>:1
-msgid "Path to the directory"
-msgstr "ディレクトリのパス"
-
-#: ../../../<autoprogram>:1
-msgid "Target variable. If variable is not found, it will be added."
-msgstr "対象変数。見つからない場合は追加する"
-
-#: ../../../<autoprogram>:1
-msgid "New value"
-msgstr "新しい値"
-
-#: ../../../<autoprogram>:1
-msgid "Exclude name of files"
-msgstr "除外するファイル名"
-
-#: ../../../<autoprogram>:1
-msgid "Ljust for new variable line"
-msgstr "新しい変数行の左寄せ幅"
-
-#: ../../reference/utilities.rst:29
 msgid "partial_tempering"
 msgstr "partial_tempering"
 
@@ -115,15 +67,11 @@ msgstr "選択式（mdtbx独自原子選択言語）"
 msgid "Output topology file (.top)"
 msgstr "出力トポロジーファイル（.top）"
 
-#: ../../reference/utilities.rst:37
-msgid "rmfile"
-msgstr "rmfile"
-
 #: ../../../<autoprogram>:1
-msgid "mdtbx rmfile"
-msgstr "mdtbx rmfile"
+msgid "Fail unless at least one selected atom type is newly marked"
+msgstr "選択した原子typeが1つも新しく印付けされなければ失敗とする"
 
-#: ../../reference/utilities.rst:45
+#: ../../reference/utilities.rst:21
 msgid "run_abfe"
 msgstr "run_abfe"
 
@@ -150,11 +98,15 @@ msgstr "GROMACS実行ファイル。デフォルトでsetup時の実行ファイ
 #: ../../../<autoprogram>:1
 #, python-brace-format
 msgid ""
-"External MPI launcher template, for example 'mpirun -np {ntmpi}' or 'srun --ntasks "
-"{ntmpi}'"
+"External MPI launcher template, for example 'mpirun -np {ntmpi}' or 'srun"
+" --ntasks {ntmpi}'"
 msgstr "外部MPI launcher template。例：'mpirun -np {ntmpi}'または'srun --ntasks {ntmpi}'"
 
-#: ../../reference/utilities.rst:53
+#: ../../../<autoprogram>:1
+msgid "Enable the validated single-GPU GROMACS offload preset"
+msgstr "検証済みの単一GPU用GROMACS offload設定を使う"
+
+#: ../../reference/utilities.rst:29
 msgid "run_fep"
 msgstr "run_fep"
 
@@ -191,8 +143,10 @@ msgid "Maximum run time [hours]"
 msgstr "最大実行時間［hours］"
 
 #: ../../../<autoprogram>:1
-msgid "Override the number of integration steps"
-msgstr "積分step数を上書きする"
+msgid ""
+"Maximum integration steps for this invocation; when continuing from a "
+"checkpoint these steps are added after the saved step"
+msgstr "この実行で進める最大step数。checkpointから続ける場合は、保存済みのstepに加算される"
 
 #: ../../../<autoprogram>:1
 msgid "Do not continue from existing checkpoints"
@@ -202,34 +156,50 @@ msgstr "既存checkpointから継続しない"
 msgid "GROMACS executable; FEP/REST defaults to the setup executable"
 msgstr "GROMACS実行ファイル。FEP/RESTではデフォルトでsetup時の実行ファイルを使用する"
 
-#: ../../reference/utilities.rst:61
-msgid "shell_hook"
-msgstr "shell_hook"
+#: ../../reference/utilities.rst:37
+msgid "equilibrate_fep"
+msgstr "equilibrate_fep"
 
 #: ../../../<autoprogram>:1
-msgid "mdtbx shell_hook"
-msgstr "mdtbx shell_hook"
-
-#: ../../reference/utilities.rst:69
-msgid "show_mdtraj"
-msgstr "show_mdtraj"
+msgid "mdtbx equilibrate_fep"
+msgstr "mdtbx equilibrate_fep"
 
 #: ../../../<autoprogram>:1
-msgid "mdtbx show_mdtraj"
-msgstr "mdtbx show_mdtraj"
+msgid "Override ref_t and gen_temp in each stage [K]"
+msgstr "各段階のref_tとgen_tempを上書きする [K]"
 
 #: ../../../<autoprogram>:1
-msgid "Topology file (.gro, .pdb)"
-msgstr "トポロジーファイル（.gro、.pdb）"
+msgid "Thread-MPI ranks; needed by a gmx without MPI"
+msgstr "thread-MPIのrank数。MPIなしのgmxで必要"
 
-#: ../../reference/utilities.rst:77
-msgid "show_npy"
-msgstr "show_npy"
+#: ../../reference/utilities.rst:45
+msgid "skill"
+msgstr "skill"
+
+#: ../../reference/utilities.rst:47
+msgid ""
+"List the skills for coding agents, print one, or link them where Claude "
+"Code and Codex look for them."
+msgstr "coding agent用skillの一覧表示、本文の表示、Claude CodeとCodexが参照する場所へのlink作成を行います。"
 
 #: ../../../<autoprogram>:1
-msgid "mdtbx show_npy"
-msgstr "mdtbx show_npy"
+msgid "mdtbx skill"
+msgstr "mdtbx skill"
 
 #: ../../../<autoprogram>:1
-msgid "npy file"
-msgstr "npyファイル"
+msgid ""
+"Without a name, list the bundled skills. With a name, print that skill. "
+"'install' links every skill into the agents' directories."
+msgstr "名前を省略すると、同梱skillの一覧を表示します。名前を指定すると本文を表示します。'install'は、全てのskillへのlinkをagentのdirectoryに作ります。"
+
+#: ../../../<autoprogram>:1
+msgid "Skill name, or 'install'"
+msgstr "skill名、または'install'"
+
+#: ../../../<autoprogram>:1
+msgid "Print the directory instead of the text"
+msgstr "本文の代わりにdirectoryを表示する"
+
+#: ../../../<autoprogram>:1
+msgid "Directories that 'install' links the skills into"
+msgstr "'install'でlinkを作るdirectory"

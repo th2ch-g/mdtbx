@@ -44,17 +44,14 @@ equilibrate_fep
 skill
 -----
 
-Print the bundled English agent guide as Markdown to standard output. The guide
-explains system preparation, simulation, analysis, and recovery, and directs
-agents to follow the maintained workflows under ``example/``.
+List the skills for coding agents, print one, or link them where Claude Code and
+Codex look for them.
 
 .. code-block:: console
 
    $ pixi run mdtbx skill
-   $ pixi run mdtbx skill > MDTBX_SKILL.md
-
-The guide is included in the installed package and can be displayed from any
-working directory. Paths to examples in the guide refer to a source checkout.
+   $ pixi run mdtbx skill md-setup
+   $ pixi run mdtbx skill install
 
 .. autoprogram:: mdtbx.cli:create_parser()
    :prog: mdtbx

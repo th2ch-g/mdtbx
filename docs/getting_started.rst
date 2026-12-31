@@ -11,9 +11,9 @@ Python packages and simulation tools from the lock file.
 Some commands require software that is not supplied by the default
 environment:
 
-* Gaussian 16 for Gaussian-based RESP workflows.
+* Gaussian 16 for RESP charges with ``--qm gaussian``; ``--qm pyscf`` works
+  without it.
 * PLUMED and a PLUMED-patched GROMACS MPI build for FEP/REST.
-* ColabFold for ``modeling_cf``.
 * Scheduler commands such as ``srun`` when running on a cluster.
 
 The relevant command reference and workflow page states when an external tool
@@ -38,7 +38,7 @@ Run commands through Pixi:
 
    $ pixi run mdtbx --help
    $ pixi run mdtbx --version
-   $ pixi run mdtbx rmsd --help
+   $ pixi run mdtbx build_solution --help
 
 Set ``PIXI_FROZEN=false`` only when intentionally updating the environment.
 Normal reproducible installation should use the committed ``pixi.lock``.
@@ -77,22 +77,21 @@ Most structure and trajectory commands accept explicit input and output paths.
 Run commands from a dedicated calculation directory so generated files do not
 mix with source files or other studies.
 
-Minimal analysis example
+Results are written to the files named by the options. Add ``--json`` before the
+command to receive the output paths, units, and warnings as JSON, and
+``--debug`` to see a traceback. The exit code is 0 for success, 2 for invalid
+input, 3 for a failed external program, and 1 for an unexpected error.
+
+Work with a coding agent
 ------------------------
 
-Fit a trajectory and calculate a contact map:
+The skills shipped with ``mdtbx`` guide an agent through a whole study:
 
 .. code-block:: console
 
-   $ pixi run mdtbx fit \
-       --topology system.tpr \
-       --file md.xtc \
-       --output fitted.xtc
-   $ pixi run mdtbx contactmap \
-       --topology system.tpr \
-       --trajectory fitted.xtc \
-       --output contactmap.npy
-   $ pixi run mdtbx show_npy contactmap.npy
+   $ pixi run mdtbx skill
+   $ pixi run mdtbx skill md-setup
+   $ pixi run mdtbx skill install
 
-Confirm the exact options with ``--help`` because required selections and
-accepted topology formats vary by command.
+``skill install`` links them for Claude Code and Codex, so that they are
+available in every calculation directory. Start with ``md-plan``.

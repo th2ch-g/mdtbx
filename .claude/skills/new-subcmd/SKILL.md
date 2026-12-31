@@ -3,73 +3,43 @@ name: new-subcmd
 description: mdtbxに新しいargparseサブコマンドを追加する
 ---
 
-# new-subcmd スキル
+# new-subcmd
 
-mdtbxに新しいargparseサブコマンドを追加するスキル。
+## 1. 必要かどうかを決める
 
-## ワークフロー
+既存command、GROMACS、環境内のlibrary(MDTraj, MDAnalysis, pymbar, deeptime等)を
+agentが直接使えば済むなら、commandは作らず`src/mdtbx/skills/`のskillに手順を書く。
+commandにするのは、間違えやすく、間違いに気づきにくい処理だけ。
 
-### ステップ1: ユーザーへの確認
+名前、入出力、単位、選択構文が決まらなければユーザーに確認する。
 
-以下をユーザーに確認する:
+## 2. moduleを置く
 
-1. **サブコマンド名** (例: `calc_rmsd`, `gen_topology`) — CLIで `mdtbx <名前>` として呼ぶ
-2. **配置場所**: 機能に応じて選択
-   - `src/build/` — 系構築 (addace, amb2gro, gen_posres等と同種)
-   - `src/trajectory/` — 軌跡処理 (fit, trjcat等と同種)
-   - `src/analysis/` — 解析 (extract_str等と同種)
-   - `src/cv/` — Collective Variable計算
-   - `src/utils/` — 汎用ユーティリティ (mod_mdp, convert等と同種)
-3. **引数**: 必須引数・オプション引数の名前と型
-4. **処理内容**: 何をするコマンドか
+`${CLAUDE_SKILL_DIR}/template.py`を元に、次のどれかへ作る。
+`cli.py`が`add_subcmd`を持つmoduleを自動登録するので、`cli.py`は変更しない。
 
-### ステップ2: サブコマンドファイルの作成
+- `src/mdtbx/build/`: 系構築
+- `src/mdtbx/trajectory/`: 軌跡処理
+- `src/mdtbx/analysis/`: 自由エネルギー
+- `src/mdtbx/cv/`: collective variable
+- `src/mdtbx/utils/`: その他
 
-`${SKILL_ROOT}/template.py` を参考に新ファイルを作成する。
+守ること:
 
-必須パターン:
+- `run()`は出力fileと単位を含むdictを返す(`--json`の内容になる)
+- 入力の誤りは`ValueError`か`FileNotFoundError`。0原子の選択もerrorにする
+- 外部toolは`..utils.proc.run_cmd`で実行する
+- 失敗時に途中の出力を完成品として残さない
 
-- `add_subcmd(subparsers)` の末尾に必ず `parser.set_defaults(func=run)` を置く
-- `run(args)` が実装本体
-- ロガーは `from ..logger import generate_logger` / `LOGGER = generate_logger(__name__)`
-- `argparse.ArgumentDefaultsHelpFormatter` を使う
-- `src/utils/` のパーサーを使う場合は
-  `from ..utils.atom_selection_parser import AtomSelector` のように参照する
+## 3. testと文書
 
-### ステップ3: cli.py への登録
+- `tests/test_<category>/test_<name>.py`: 正しい値が分かる入力と、壊れた入力
+- `docs/reference/`の該当pageに`:start_command:`の項目を追加する(testが確認する)
+- 使う場面を対応するskillに書く
 
-`src/cli.py` に2箇所追加:
-
-1. **importブロック** (対応するカテゴリのブロックに追加):
-
-   ```python
-   from .build import <name>       # build の場合
-   from .trajectory import <name>  # trajectory の場合
-   from .analysis import <name>    # analysis の場合
-   from .cv import <name>          # cv の場合
-   from .utils import <name>       # utils の場合
-   ```
-
-2. **add_subcmdの呼び出し** (同カテゴリのブロックに追加):
-
-   ```python
-   <name>.add_subcmd(subparsers)
-   ```
-
-### ステップ4: テストファイルの作成
-
-`tests/test_<category>/test_<name>.py` にユニットテストを追加する:
-
-- 外部ツール不要な純粋計算関数は直接テスト
-- ファイルI/Oは `tmp_path` fixture を使用
-- 軌跡が必要な場合は `conftest.py` の `trajectory_files` fixture を使用
-- PyMOL/subprocess 依存は `unittest.mock.patch` でモック
-
-### ステップ5: Lintチェック・テスト実行
+## 4. 確認
 
 ```bash
-pixi run r     # ruff format + lint
-pixi run test  # 全テスト
+pixi run r
+pixi run test
 ```
-
-エラーがあれば修正する。

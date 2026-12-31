@@ -8,126 +8,248 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mdtbx 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-07-27 01:38+0900\n"
+"POT-Creation-Date: 2027-01-01 04:29+0900\n"
 "PO-Revision-Date: 2026-07-27 00:00+0900\n"
 "Last-Translator: mdtbx contributors\n"
-"Language-Team: Japanese\n"
 "Language: ja\n"
+"Language-Team: Japanese\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=1; plural=0;\n"
-"Generated-By: Babel 2.18.0\n"
+"Generated-By: Babel 2.17.0\n"
 
 #: ../../workflows/free_energy.rst:2
 msgid "Free-energy workflows"
 msgstr "自由エネルギーワークフロー"
 
-#: ../../workflows/free_energy.rst:5
+#: ../../workflows/free_energy.rst:4
+msgid ""
+"The ``md-fep`` skill is the full guide, including the checks and known "
+"traps: ``mdtbx skill md-fep``. This page summarizes the commands."
+msgstr ""
+"確認項目と注意点を含む全体の手引きは ``md-fep`` skillです: ``mdtbx skill md-"
+"fep``。このpageではcommandの概要を示します。"
+
+#: ../../workflows/free_energy.rst:8
 msgid "Standard FEP"
 msgstr "標準FEP"
 
-#: ../../workflows/free_energy.rst:7
+#: ../../workflows/free_energy.rst:10
 msgid "The standard GROMACS alchemical workflow has three stages:"
 msgstr "標準GROMACS alchemicalワークフローは3段階です。"
 
-#: ../../workflows/free_energy.rst:9
-msgid "``setup_fep`` creates lambda directories, MDP files, TPR files, and a manifest."
+#: ../../workflows/free_energy.rst:12
+msgid ""
+"``setup_fep`` creates lambda directories, MDP files, TPR files, and a "
+"manifest."
 msgstr "``setup_fep`` がlambdaディレクトリ、MDP、TPR、manifestを作成します。"
 
-#: ../../workflows/free_energy.rst:11
+#: ../../workflows/free_energy.rst:14
 msgid "``run_fep`` runs all or selected lambda windows."
 msgstr "``run_fep`` が全lambda windowまたは選択したwindowを実行します。"
 
-#: ../../workflows/free_energy.rst:12
+#: ../../workflows/free_energy.rst:15
 msgid "``analyze_fep`` combines the generated derivative files with ``gmx bar``."
 msgstr "``analyze_fep`` が生成されたderivativeファイルを ``gmx bar`` で統合します。"
 
-#: ../../workflows/free_energy.rst:14
+#: ../../workflows/free_energy.rst:17
 msgid ""
-"The input structure must already be equilibrated. The base MDP defines the simulation "
-"protocol."
+"The input structure must already be equilibrated. The base MDP defines "
+"the simulation protocol."
 msgstr "入力構造は事前に平衡化してください。base MDPがシミュレーションプロトコルを定義します。"
 
-#: ../../workflows/free_energy.rst:28
+#: ../../workflows/free_energy.rst:20
 msgid ""
-"The default decoupling schedule removes electrostatics and then van der Waals "
-"interactions. Use transformation mode only with a topology that already contains valid"
-" A-state and B-state parameters."
+"``run_fep --nsteps`` follows ``gmx mdrun`` semantics. For a checkpoint "
+"continuation it specifies the additional number of steps in that "
+"invocation, not the absolute final step number."
 msgstr ""
-"デフォルトのdecoupling scheduleでは静電相互作用、van der Waals相互作用の順に除去します。transformation modeは有効なA-"
-"state、B-stateパラメータを含むトポロジーでのみ使用してください。"
-
-#: ../../workflows/free_energy.rst:33
-msgid "FEP/REST"
-msgstr "FEP/REST"
+"``run_fep --nsteps`` は ``gmx mdrun`` "
+"と同じ意味です。checkpointから続ける場合は、最終step番号ではなく、その実行で追加するstep数を指定します。"
 
 #: ../../workflows/free_energy.rst:35
 msgid ""
-"``setup_fep_rest`` prepares a PLUMED FEP/REST Hamiltonian replica-exchange "
-"calculation. It requires PLUMED ``partial_tempering``, a PLUMED-patched ``gmx_mpi``, "
-"MPI, and a compatible dual-state topology."
+"For replica-exchange calculations, ``optimize_fep_schedule`` reads the "
+"final complete exchange-probability table and writes a damped schedule "
+"without changing the existing setup. Pass the generated JSON to "
+"``setup_fep --schedule`` for the next iteration. Add ``--convergence-"
+"blocks N`` to ``analyze_fep`` to report equal-duration block and "
+"cumulative BAR estimates."
 msgstr ""
-"``setup_fep_rest`` はPLUMED FEP/REST Hamiltonian replica-exchange計算を準備します。PLUMEDの "
-"``partial_tempering`` 、PLUMEDパッチ済み ``gmx_mpi`` 、MPI、互換性のあるdual-state topologyが必要です。"
+"replica交換計算では、 ``optimize_fep_schedule`` "
+"が最後の完全な交換確率表を読み、既存の設定を変えずに、減衰させたscheduleを書き出します。生成されたJSONを次の反復で "
+"``setup_fep --schedule`` に渡します。 ``analyze_fep`` に ``--convergence-blocks "
+"N`` を付けると、等時間blockごとと累積のBAR推定値を出力します。"
 
-#: ../../workflows/free_energy.rst:57
+#: ../../workflows/free_energy.rst:41
 msgid ""
-"The topology restrictions and installation steps are documented in "
-"``example/fep/README.md``. Review the generated manifest and hot-region selection "
-"before production."
+"The default decoupling schedule removes electrostatics and then van der "
+"Waals interactions. Use transformation mode only with a topology that "
+"already contains valid A-state and B-state parameters. ``setup_fep`` "
+"writes GROMACS soft-core defaults for every alchemical transformation, "
+"including dual-state transformation mode."
 msgstr ""
-"トポロジーの制約とインストール手順は ``example/fep/README.md`` "
-"に記載されています。production実行前に生成されたmanifestとhot-region selectionを確認してください。"
+"既定のdecoupling scheduleは、静電相互作用、van der Waals相互作用の順に除きます。transformation "
+"modeは、有効なA状態とB状態のparameterを持つtopologyにだけ使ってください。 ``setup_fep`` "
+"は、2状態のtransformation modeを含む全てのalchemical変換に、GROMACSのsoft-core既定値を書き込みます。"
 
-#: ../../workflows/free_energy.rst:62
+#: ../../workflows/free_energy.rst:48
+msgid "FEP/REST"
+msgstr "FEP/REST"
+
+#: ../../workflows/free_energy.rst:50
+msgid ""
+"``setup_fep_rest`` prepares a PLUMED FEP/REST Hamiltonian replica-"
+"exchange calculation. It requires PLUMED ``partial_tempering``, a PLUMED-"
+"patched ``gmx_mpi``, MPI, and a compatible dual-state topology."
+msgstr ""
+"``setup_fep_rest`` はPLUMED FEP/REST Hamiltonian replica-"
+"exchange計算を準備します。PLUMEDの ``partial_tempering`` 、PLUMEDパッチ済み ``gmx_mpi`` "
+"、MPI、互換性のあるdual-state topologyが必要です。"
+
+#: ../../workflows/free_energy.rst:71
+msgid ""
+"Use ``optimize_fep_schedule --path fep_rest`` followed by "
+"``setup_fep_rest --schedule optimized_schedule.json`` to reuse an "
+"optimized three-phase ladder. The charge/vdW phase boundaries remain "
+"fixed. ``analyze_fep_rest`` accepts the same ``--convergence-blocks`` "
+"option and reuses cached cross-Hamiltonian energies for every estimate."
+msgstr ""
+"``optimize_fep_schedule --path fep_rest`` の後に ``setup_fep_rest --schedule"
+" optimized_schedule.json`` "
+"を実行すると、最適化した3段階のladderを再利用できます。電荷とvdWの段階の境界は固定されます。 ``analyze_fep_rest`` "
+"も ``--convergence-blocks`` に対応し、保存済みのHamiltonian間energyを全ての推定に再利用します。"
+
+#: ../../workflows/free_energy.rst:77
+msgid ""
+"The physical temperature is taken from the MDP. Setup stops when a "
+"constrained bond changes its length between the states, because the "
+"reruns of the analysis would be refused; ``--unify-constraint-lengths`` "
+"keeps the state-A length. Review the generated manifest and hot-region "
+"selection before production. ``setup_fep_rest`` stages charge and van der"
+" Waals changes separately and writes soft-core van der Waals settings "
+"with ``sc-coul = no``. For a transformation with substantially different "
+"endpoint geometries, pass the equilibrated B endpoint through "
+"``--b-structure`` and ``--b-checkpoint`` so each replica starts from its "
+"nearest endpoint. Cached cross-Hamiltonian energies are regenerated "
+"automatically after a trajectory or TPR update; use ``--force`` to "
+"regenerate them unconditionally. Temporary trajectories produced by "
+"GROMACS reruns are removed after potential-energy extraction."
+msgstr ""
+"物理的な温度はMDPから取得します。状態間で拘束結合の長さが変わる場合、解析のrerunがGROMACSに拒否されるため、設定の段階で停止します。"
+" ``--unify-constraint-lengths`` "
+"を付けると状態Aの長さを保ちます。productionの前に、生成されたmanifestとhot regionの選択を確認してください。 "
+"``setup_fep_rest`` は電荷とvan der Waalsの変化を別の段階に分け、 ``sc-coul = no`` でvan "
+"der Waalsのsoft-core設定を書き込みます。両端の構造が大きく異なる変換では、平衡化したB側の構造を "
+"``--b-structure`` と ``--b-checkpoint`` "
+"で渡すと、各replicaが近い側の構造から始まります。軌跡やTPRを更新すると、保存済みのHamiltonian間energyは自動で再計算されます。必ず再計算するには"
+" ``--force`` を使います。GROMACSのrerunが作る一時的な軌跡は、potential energyの抽出後に削除されます。"
+
+#: ../../workflows/free_energy.rst:92
+msgid "Relative binding free energy"
+msgstr "相対結合自由エネルギー"
+
+#: ../../workflows/free_energy.rst:94
+msgid ""
+"Prepare atom-order-preserving endpoint structures and GAFF2 topology "
+"files, then build a PMX single-topology ligand with "
+"``pmx_ligand_hybrid``. Replace the physical ligand in the complex and "
+"solvent endpoint systems with that hybrid by using "
+"``assemble_hybrid_system``."
+msgstr ""
+"原子の順序を保った両端の構造とGAFF2のtopologyを用意し、 ``pmx_ligand_hybrid`` でPMXのsingle-"
+"topology ligandを作ります。次に ``assemble_hybrid_system`` "
+"で、complex系とsolvent系の元のligandをこのhybridに置き換えます。"
+
+#: ../../workflows/free_energy.rst:99
+msgid ""
+"Equilibrate both end states with ``equilibrate_fep``. Use "
+"``setup_fep_rest``, ``run_fep``, and ``analyze_fep_rest`` independently "
+"for the complex and solvent legs. Finally, ``analyze_rbfe`` calculates"
+msgstr ""
+"``equilibrate_fep`` で両端の状態を平衡化します。complexとsolventのそれぞれについて、 "
+"``setup_fep_rest``、 ``run_fep``、 ``analyze_fep_rest`` を実行します。最後に "
+"``analyze_rbfe`` で次の値を計算します"
+
+#: ../../workflows/free_energy.rst:103
+#, python-brace-format
+msgid "\\Delta\\Delta G_{bind} = \\Delta G_{complex} - \\Delta G_{solvent}"
+msgstr "\\Delta\\Delta G_{bind} = \\Delta G_{complex} - \\Delta G_{solvent}"
+
+#: ../../workflows/free_energy.rst:107
+msgid ""
+"and compares the result with the value derived from two experimental "
+"inhibition constants."
+msgstr "さらに、2つの実験の阻害定数から求めた値と比較します。"
+
+#: ../../workflows/free_energy.rst:111
 msgid "Absolute binding free energy"
 msgstr "絶対結合自由エネルギー"
 
-#: ../../workflows/free_energy.rst:64
+#: ../../workflows/free_energy.rst:113
 msgid ""
-"``setup_abfe`` creates a Boresch-restraint double-decoupling cycle from an "
-"equilibrated receptor-ligand complex and an equilibrated solvated ligand. Explicit "
-"one-based anchor atoms are recommended:"
+"``setup_abfe`` creates a Boresch-restraint double-decoupling cycle from "
+"an equilibrated receptor-ligand complex and an equilibrated solvated "
+"ligand. Explicit one-based anchor atoms are recommended:"
 msgstr ""
-"``setup_abfe`` は平衡化済みの受容体・リガンド複合体と溶媒和リガンドからBoresch restraint double-decoupling "
-"cycleを作成します。1-basedのanchor atomを明示することを推奨します。"
+"``setup_abfe`` は平衡化済みの受容体・リガンド複合体と溶媒和リガンドからBoresch restraint double-"
+"decoupling cycleを作成します。1-basedのanchor atomを明示することを推奨します。"
 
-#: ../../workflows/free_energy.rst:82
+#: ../../workflows/free_energy.rst:132
 msgid ""
-"Inspect ``abfe_manifest.json`` before running production. Charged-ligand finite-size "
-"corrections are not calculated automatically; supply externally calculated corrections"
-" to ``analyze_abfe``. See ``example/abfe/README.md`` for the complete cycle, result "
-"files, symmetry numbers, and corrections."
+"GROMACS 2025.1 to 2026.3 give wrong energies when LJ-PME, the default of "
+"``setup_abfe``, is combined with free energy, so mdtbx refuses GROMACS "
+"2025 and later in that case. Use GROMACS 2024 or earlier, or "
+"``--dispersion correction``."
 msgstr ""
-"production実行前に ``abfe_manifest.json`` を確認してください。荷電リガンドのfinite-size "
-"correctionは自動計算されないため、外部で計算した補正を ``analyze_abfe`` へ渡します。cycle全体、結果ファイル、対称数、補正については "
-"``example/abfe/README.md`` を参照してください。"
+"GROMACS 2025.1から2026.3は、``setup_abfe`` の既定であるLJ-"
+"PMEを自由エネルギー計算と組み合わせると、誤ったenergyを出します。そのため、この場合にmdtbxはGROMACS "
+"2025以降を拒否します。GROMACS 2024以前を使うか、``--dispersion correction`` を指定してください。"
 
-#: ../../workflows/free_energy.rst:88
+#: ../../workflows/free_energy.rst:136
+msgid ""
+"Inspect ``abfe_manifest.json`` before running production. Charged-ligand "
+"finite-size corrections are not calculated automatically; supply "
+"externally calculated corrections to ``analyze_abfe``. When ``--anchor-"
+"trajectory`` is provided, explicit anchors are averaged over the sampled "
+"frames; automatic anchors are ranked by restraint-weighted distance, "
+"angle, and circular dihedral variance. Optimized schedules can be "
+"supplied per ABFE leg. ``analyze_abfe --convergence-blocks N`` reports "
+"sign-adjusted convergence estimates for each leg without constructing an "
+"aggregate time series across legs."
+msgstr ""
+"productionの前に ``abfe_manifest.json`` "
+"を確認してください。電荷を持つligandの有限サイズ補正は自動では計算されません。別に計算した補正値を ``analyze_abfe`` "
+"に渡します。 ``--anchor-trajectory`` "
+"を指定すると、明示したanchorは抽出したframeで平均され、自動のanchorは、拘束の重みを付けた距離、角度、二面角の分散で順位付けされます。最適化したscheduleはABFEのlegごとに指定できます。"
+" ``analyze_abfe --convergence-blocks N`` "
+"は、符号を揃えた収束の推定値をlegごとに出力します。leg間をまとめた時系列は作りません。"
+
+#: ../../workflows/free_energy.rst:147
 msgid "Reproducibility"
 msgstr "再現性"
 
-#: ../../workflows/free_energy.rst:90
+#: ../../workflows/free_energy.rst:149
 msgid "Keep the following with each calculation:"
 msgstr "各計算とともに次の情報を保存します。"
 
-#: ../../workflows/free_energy.rst:92
+#: ../../workflows/free_energy.rst:151
 msgid "the exact MDP and topology inputs;"
 msgstr "使用したMDPとトポロジー入力。"
 
-#: ../../workflows/free_energy.rst:93
+#: ../../workflows/free_energy.rst:152
 msgid "the generated JSON manifest;"
 msgstr "生成されたJSON manifest。"
 
-#: ../../workflows/free_energy.rst:94
+#: ../../workflows/free_energy.rst:153
 msgid "the ``mdtbx`` version and ``pixi.lock`` revision;"
 msgstr "``mdtbx`` のversionと ``pixi.lock`` のrevision。"
 
-#: ../../workflows/free_energy.rst:95
+#: ../../workflows/free_energy.rst:154
 msgid "scheduler, MPI, and thread settings;"
 msgstr "スケジューラ、MPI、thread設定。"
 
-#: ../../workflows/free_energy.rst:96
+#: ../../workflows/free_energy.rst:155
 msgid "analysis begin time and any correction terms."
 msgstr "解析開始時刻と補正項。"

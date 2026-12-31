@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 from ..logger import generate_logger
 
@@ -11,14 +12,15 @@ def add_subcmd(subparsers):
         help="HELP_TEXT",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    # Required arguments
-    parser.add_argument("input", type=str, help="Input file")
-    # Optional arguments
-    parser.add_argument("--output", type=str, default="output.dat", help="Output file")
-
+    parser.add_argument("-i", "--input", required=True, help="Input file")
+    parser.add_argument("-o", "--output", default="output.dat", help="Output file")
     parser.set_defaults(func=run)
 
 
 def run(args):
-    LOGGER.info(f"input: {args.input}")
-    # TODO: implement
+    source = Path(args.input)
+    if not source.is_file():
+        raise FileNotFoundError(f"Input file not found: {source}")
+    raise NotImplementedError
+    LOGGER.info("Wrote %s", args.output)
+    return {"output": args.output, "unit": "nm"}

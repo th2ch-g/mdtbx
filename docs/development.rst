@@ -16,8 +16,9 @@ The Python package is organized by command category:
        trajectory/
        analysis/
        cv/
+       skills/
    tests/
-   example/
+   install_scripts/
    pymol-plugins/
 
 ``mdtbx.cli`` scans the command category packages at startup. A module becomes a
@@ -42,13 +43,26 @@ Place the module in the appropriate category and implement two functions:
 
    def run(args):
        ...
+       return {"output": args.output, "unit": "nm"}
 
-Keep the command focused on one operation. Reuse parsers and process helpers
+The returned dictionary is what ``--json`` prints. Raise ``ValueError`` or
+``FileNotFoundError`` for invalid input.
+
+Add a command only for work that an agent cannot do reliably with GROMACS or an
+existing library. Keep it focused on one operation. Reuse parsers and process helpers
 from ``mdtbx.utils``. Avoid changing ``mdtbx.cli`` because registration is
 automatic.
 
 Add tests for parsing, normal behavior, failure behavior, and external command
 construction. External tools should be mocked where practical.
+
+Change a skill
+--------------
+
+``src/mdtbx/skills/<name>/SKILL.md`` holds the decisions, commands, checks, and
+stop conditions; details go to ``references/`` and calculations to ``scripts/``.
+The tests confirm that every command, option, file, and citation key named there
+exists, and run the example code.
 
 Development commands
 --------------------
@@ -69,8 +83,8 @@ Compatibility
 
 The project currently fixes Python to version 3.10 and supports Linux x86-64,
 macOS Apple silicon, and macOS Intel. Preserve command-line compatibility when
-changing option names or defaults. Update the workflow guides, command tests,
-and example scripts together when behavior changes.
+changing option names or defaults. Update the skills, command tests, and
+reference pages together when behavior changes.
 
 Documentation coverage
 ----------------------
