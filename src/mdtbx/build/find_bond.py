@@ -78,7 +78,7 @@ def add_subcmd(subparsers):
         "-op",
         "--output-pdb",
         type=str,
-        help="Output PDB file with CYS renamed to CYM for SS-bonded residues",
+        help="Output PDB file with CYS renamed to CYX for SS-bonded residues",
     )
 
     parser.set_defaults(func=run)
@@ -96,11 +96,12 @@ def run(args):
         tleap_residue_by_atom = _tleap_residue_numbers(atom_records)
         pairs = cmd.find_pairs(args.selection1, args.selection2, cutoff=args.cutoff)
         bonds_set = set()
-        # Keep the bonded SG atom indices together with their resi so the CYM rename
+        # Keep the bonded SG atom indices together with their resi so the CYX rename
         # can target each residue uniquely (atom index), avoiding cross-chain CYS
         # with the same residue number being renamed by accident.
         bonds = []
-        for idx1, idx2 in pairs:
+        # find_pairs returns each pair, and the atoms in it, in arbitrary order.
+        for idx1, idx2 in sorted(sorted(pair) for pair in pairs):
             if idx1[1] in bonds_set or idx2[1] in bonds_set:
                 continue
             bonds_set.add(idx1[1])
@@ -146,8 +147,9 @@ def run(args):
                     bonded_indices.add(bond["index2"])
                 for idx in sorted(bonded_indices):
                     cmd.alter(
-                        f"target and resn CYS and byres (index {idx})", "resn='CYM'"
+                        f"target and resn CYS and byres (index {idx})", "resn='CYX'"
                     )
-                    LOGGER.info(f"CYS SG (index {idx}) residue renamed to CYM")
+                    LOGGER.info(f"CYS SG (index {idx}) residue renamed to CYX")
+                cmd.remove("target and resn CYX and name HG")
                 cmd.save(args.output_pdb, "target")
                 LOGGER.info(f"{args.output_pdb} generated")
