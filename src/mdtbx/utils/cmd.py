@@ -30,7 +30,7 @@ def run(args):
     if not args.command:
         raise ValueError("No command provided to run")
 
-    project_root = Path(__file__).resolve().parents[3]
+    package = Path(__file__).resolve().parents[1]
     command = list(args.command)
     run_options = {}
     if command[0] == "packmol-memgen":
@@ -52,12 +52,18 @@ def run(args):
         ):
             command.extend(["--packmol", str(amber_packmol)])
 
-    pixi_cmd = ["pixi", "run", "--manifest-path", str(project_root), *command]
+    project_root = package.parent.parent
+    if package.parent.name == "src" and (project_root / "pyproject.toml").is_file():
+        command = ["pixi", "run", "--manifest-path", str(project_root), *command]
+    else:
+        if command[0] in {"python", "python3"}:
+            command[0] = sys.executable
+        LOGGER.info("Using the installed mdtbx environment")
     command_str = shlex.join(command)
 
-    LOGGER.info(f"Executing command in pixi environment: {command_str}")
+    LOGGER.info(f"Executing command: {command_str}")
     try:
-        run_cmd(pixi_cmd, **run_options)
+        run_cmd(command, **run_options)
         LOGGER.info("Command finished successfully.")
     except subprocess.CalledProcessError as error:
         LOGGER.error(f"Command failed with exit code {error.returncode}.")

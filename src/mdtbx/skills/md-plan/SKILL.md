@@ -23,6 +23,9 @@ approval. Build nothing before that.
    - `expected`: the value that must be found in the finished system or run.
      Convert ratios and concentrations into integer counts.
    - `source`: `user`, `default` (mdtbx template), or `agent` (your choice).
+   - For a `run` item, set `phase` to `minimization`, `equilibration`, or
+     `production` when the target applies only to that phase. Unscoped items
+     are checked in every phase, including minimization.
    - `check`: `{code: PATH}` when md-check can read it, `{agent: METHOD}` when
      you will measure it, or `user` for a judgement only the user can make.
 5. Add checks specific to this system from `SKILL(md-check)/references/facts.md`.
@@ -39,7 +42,8 @@ approval. Build nothing before that.
 Never edit an approved value quietly; `check.py run` refuses a protocol that
 differs from its approval. State the old value, the new value, and the reason,
 wait for the answer, edit, and approve again. Earlier approvals stay in
-`protocol.record.json`.
+`protocol.record.json`. Recheck changed items after approval. Previous
+evidence and decisions for them are kept only in the approval history.
 
 ## Tools, in order of preference
 

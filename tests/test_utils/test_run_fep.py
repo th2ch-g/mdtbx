@@ -129,7 +129,7 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     manifest_path = base / "fep_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     plumed = base / "plumed.dat"
-    plumed.write_text("# HREX\n")
+    plumed.write_text("p: POSITION ATOM=1 NOPBC\nPRINT ARG=p.x FILE=position.dat\n")
     manifest.update(
         {
             "workflow": "fep-rest",
@@ -154,13 +154,18 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     assert "-hrex" in command
     assert command[command.index("-dlb") + 1] == "no"
 
+    plumed.write_text("  # HREX\n\n")
+    with pytest.raises(ValueError, match="active PLUMED"):
+        run_fep.run(_args(base, multidir=True, replex=100, gmx=None))
+    assert len(calls) == 1
+
 
 def test_fep_rest_accepts_scheduler_launcher_template(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     manifest_path = base / "fep_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     plumed = base / "plumed.dat"
-    plumed.write_text("# HREX\n")
+    plumed.write_text("p: POSITION ATOM=1 NOPBC\nPRINT ARG=p.x FILE=position.dat\n")
     manifest.update({"workflow": "fep-rest", "plumed_file": str(plumed)})
     manifest_path.write_text(json.dumps(manifest))
     calls = []

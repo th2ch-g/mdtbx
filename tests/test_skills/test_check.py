@@ -290,6 +290,7 @@ def test_grompp_messages_are_collected(tmp_path):
     path.write_text(
         "NOTE 1 [file md.mdp]:\n  A note\n  on two lines\n\n"
         "WARNING 1 [file topol.top, line 3]:\n  Bad thing\n\n"
+        "This run will generate roughly 1 Mb of data\n"
     )
     result = facts_module.describe_grompp(path)
     assert result == {
@@ -297,3 +298,156 @@ def test_grompp_messages_are_collected(tmp_path):
         "warnings": ["Bad thing"],
         "errors": [],
     }
+
+
+@pytest.mark.parametrize(
+    "message", ["", "Fatal error:\nBad topology", "truncated output"]
+)
+def test_incomplete_grompp_cannot_pass(tmp_path, message):
+    path = tmp_path / "grompp.log"
+    path.write_text(message)
+    assert facts_module.describe_grompp(path)["errors"]
+
+
+def test_failed_grompp_does_not_validate_an_old_tpr(good):
+    log = good / "failed.grompp.log"
+    with log.open("w") as stream:
+        process = subprocess.run(
+            ["gmx", "grompp", "-f", "missing.mdp", "-o", "md.tpr"],
+            cwd=good,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+        )
+    assert process.returncode != 0
+    facts = _facts(good, "--grompp-log", log.name)
+    assert facts["grompp"]["errors"]
+    assert any(
+        name == "grompp-errors" and actual
+        for name, _, actual in check.fixed_checks("setup", facts)
+    )
+
+
+def test_diagnostics_include_mdrun_stderr_and_ignore_permittivity(tmp_path):
+    log = tmp_path / "prd1.log"
+    log.write_text("  epsilon-rf = inf\nFinished mdrun\n")
+    assert not facts_module.describe_log(log)["not_finite"]
+    stderr = tmp_path / "prd1.mdrun.log"
+    stderr.write_text("LINCS WARNING\nPotential Energy  = NaN\n")
+    facts = facts_module.describe_log(log, stderr)
+    assert facts["not_finite"]
+    assert facts["lincs_warnings"] == 1
+
+
+def test_reapproval_invalidates_changed_decisions_and_evidence(tmp_path):
+    protocol = _protocol(tmp_path)
+    check.main(["approve", protocol])
+    evidence = tmp_path / "measurement"
+    evidence.write_text("3")
+    check.main(
+        [
+            "evidence",
+            protocol,
+            "pose",
+            "--actual",
+            "3",
+            "--command",
+            "count",
+            "--file",
+            str(evidence),
+        ]
+    )
+    for name, value in [("forcefield", "suitable"), ("sodium", "1")]:
+        check.main(
+            ["decide", protocol, name, "--actual", value, "--reason", "accepted"]
+        )
+    data = check.load_protocol(protocol)
+    data["items"][-1]["what"] = "A different force field"
+    data["items"][-2]["check"]["agent"] = "count other contacts"
+    (tmp_path / "protocol.yaml").write_text(yaml.safe_dump(data))
+    check.main(["approve", protocol])
+    record = check.load_record(protocol)
+    assert record["evidence"] == {}
+    assert set(record["decisions"]) == {"sodium"}
+    assert record["approvals"][0]["evidence"]["pose"]["actual"] == 3
+    assert record["approvals"][0]["decisions"]["forcefield"]["actual"] == "suitable"
+
+
+def test_protocol_template_scopes_production_targets():
+    protocol = check.load_protocol(
+        skill.available()["md-plan"] / "assets/protocol.yaml"
+    )
+    record = {"decisions": {}, "evidence": {}}
+    facts = {"mdp": {"integrator": "md", "ref-t": [310], "time_ns": 0.125}}
+    with pytest.raises(check.ProtocolError, match="--phase"):
+        check.evaluate(protocol, record, "run", facts)
+    with pytest.raises(check.ProtocolError, match="incompatible"):
+        check.evaluate(protocol, record, "run", facts, "minimization")
+    for phase in ("equilibration", "production"):
+        rows, _ = check.evaluate(protocol, record, "run", facts, phase)
+        statuses = {row["id"]: row["status"] for row in rows}
+        assert "fixed/last-step" in statuses
+        if phase == "production":
+            assert statuses["length"] == "mismatch"
+            assert statuses["temperature"] == "match"
+        else:
+            assert "length" not in statuses
+
+
+def test_absent_ion_is_zero_only_with_an_inventory():
+    path = "system/ions/Cl-(-1)"
+    assert check.lookup({"system": {"ions": {}}}, path) == 0
+    assert check.lookup({"system": {}}, path) is None
+    assert check.lookup({"system": {"ions": {}}}, "system/ions/missing") is None
+    assert check.lookup({"system": {"ions": {"CL(-1)": 2}}}, path) is None
+
+
+def test_run_evidence_and_exceptions_do_not_transfer_between_segments(tmp_path):
+    path = _protocol(tmp_path)
+    protocol = check.load_protocol(path)
+    protocol["items"][-2].update(stage="run", phase="production")
+    (tmp_path / "protocol.yaml").write_text(yaml.safe_dump(protocol))
+    check.main(["approve", path])
+    log = {"lincs_warnings": 1, "last_step": 100}
+    file = tmp_path / "prd1.json"
+    file.write_text(json.dumps({"log": log}))
+    options = ["--facts", str(file), "--phase", "production"]
+    check.main(
+        [
+            "decide",
+            path,
+            "fixed/lincs-warnings",
+            "--actual",
+            "1",
+            "--expected",
+            "0",
+            "--reason",
+            "reviewed",
+            *options,
+        ]
+    )
+    check.main(
+        [
+            "evidence",
+            path,
+            "pose",
+            "--actual",
+            "3",
+            "--command",
+            "count",
+            "--file",
+            str(file),
+            *options,
+        ]
+    )
+    record = check.load_record(path)
+
+    def statuses(step, phase="production"):
+        facts = {"log": dict(log, last_step=step)}
+        rows, _ = check.evaluate(protocol, record, "run", facts, phase)
+        return {row["id"]: row["status"] for row in rows}
+
+    assert statuses(100)["fixed/lincs-warnings"] == "accepted"
+    assert statuses(100)["pose"] == "match"
+    assert statuses(200)["fixed/lincs-warnings"] == "mismatch"
+    assert statuses(200)["pose"] == "unverified"
+    assert statuses(100, "equilibration")["fixed/lincs-warnings"] == "mismatch"

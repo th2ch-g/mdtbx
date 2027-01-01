@@ -139,6 +139,11 @@ docker run -it --rm mdtbx gmx ... # equal to docker run -it --rm mdtbx mdtbx cmd
 
 ### Working with a coding agent
 
+In a source checkout, `mdtbx cmd` uses the project's Pixi environment.
+With a standalone wheel it uses the installed interpreter for `python`
+and `python3`, and the current PATH for other programs. Supply the runtime
+dependencies separately in that environment.
+
 The skills are the entry point. They cover planning, preparation, simulation,
 analysis, verification, and citations, and tell the agent which `mdtbx`
 command, library, or template to use.

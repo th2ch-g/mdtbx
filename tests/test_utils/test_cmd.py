@@ -1,10 +1,24 @@
 import subprocess
+import sys
 from argparse import Namespace
 from pathlib import Path
 
 import pytest
 
 from mdtbx.utils import cmd
+
+
+def test_installed_package_uses_its_interpreter_without_a_manifest(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        cmd, "__file__", str(tmp_path / "site-packages/mdtbx/utils/cmd.py")
+    )
+    commands = []
+    monkeypatch.setattr(cmd, "run_cmd", commands.append)
+    cmd.run(Namespace(command=["python", "-V"]))
+    cmd.run(Namespace(command=["gmx", "--version"]))
+    assert commands == [[sys.executable, "-V"], ["gmx", "--version"]]
 
 
 def test_cmd_run_uses_argv_list(monkeypatch):

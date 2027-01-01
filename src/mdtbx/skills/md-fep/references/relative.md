@@ -63,6 +63,9 @@ mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
 ```
 
 - Needs PLUMED and a GROMACS patched with it (`md-install`).
+- Keep the generated `plumed.dat`. It records the first atom's x coordinate
+  in nm without bias at the `--nstdhdl` interval. An empty action list can
+  stall the second exchange. Test several exchanges before production.
 - The path removes the charges of vanishing atoms, changes van der Waals, then
   adds the charges of appearing atoms. The states in between carry a small net
   charge, and so does a scaled charged group. `grompp` warns about it. Confirm
@@ -84,5 +87,5 @@ mdtbx analyze_rbfe --complex fep_complex/bar.json --solvent fep_solvent/bar.json
     --ligand-a A --ligand-b B --ki-a 10 --ki-a-error 1 --ki-b 100 --ki-b-error 10 --ki-unit nM
 ```
 
-Both legs must have the same temperature; the command refuses otherwise. An
+Use separate result files for the two legs at the same temperature. An
 experimental value measured as IC50 is not a Ki.

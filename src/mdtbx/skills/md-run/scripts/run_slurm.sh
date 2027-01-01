@@ -17,12 +17,11 @@ MINIMIZATION_GROMACS_BIN="${MINIMIZATION_GROMACS_BIN:-$GROMACS_BIN}"
 # looked for where sbatch was called instead.
 SCRIPT_DIR="$(cd "${SLURM_SUBMIT_DIR:-$(dirname "${BASH_SOURCE[0]}")}" && pwd -P)"
 SYSTEM_DIR="${SYSTEM_DIR:-$SCRIPT_DIR}"
-# The copy that was submitted, which is the one worth reading and fingerprinting.
-SCRIPT_FILE="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
-[[ -f "$SCRIPT_FILE" ]] || SCRIPT_FILE="${BASH_SOURCE[0]}"
+SCRIPT_FILE="$(realpath "${BASH_SOURCE[0]}")"
 MAXWARN="${MAXWARN:-0}"
 PRODUCTION_PREFIX="${PRODUCTION_PREFIX:-prd}"
 PRODUCTION_SEGMENTS="${PRODUCTION_SEGMENTS:-10}"
+STOP_AFTER="${STOP_AFTER:-}"
 MDRUN_LAUNCHER=(srun)
 MDRUN_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}")
 MINIMIZATION_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}" -nb cpu -pme cpu -bonded cpu -update cpu)
@@ -74,6 +73,8 @@ for binary in "$GROMACS_BIN" "$MINIMIZATION_GROMACS_BIN"; do
 done
 [[ "$PRODUCTION_SEGMENTS" =~ ^[1-9][0-9]*$ ]] ||
     fail "PRODUCTION_SEGMENTS must be a positive integer"
+[[ -z "$STOP_AFTER" || "$STOP_AFTER" =~ ^(mini|eq[1-6])$ ]] ||
+    fail "STOP_AFTER must be mini or eq1 through eq6"
 [[ -d "$SYSTEM_DIR" ]] || fail "System directory not found: $SYSTEM_DIR"
 
 for file in gmx.gro gmx.top index.ndx mini.mdp \
@@ -85,6 +86,7 @@ if $CHECK_ONLY; then
     echo "Configuration is valid. Planned stages:"
     echo "  mini eq1 eq2 eq3 eq4 eq5 eq6"
     echo "  ${PRODUCTION_PREFIX}1..${PRODUCTION_PREFIX}${PRODUCTION_SEGMENTS}"
+    [[ -z "$STOP_AFTER" ]] || echo "This job will stop after $STOP_AFTER"
     awk -F '[=;]' -v segments="$PRODUCTION_SEGMENTS" '
         {key=$1; gsub(/[[:space:]]/, "", key)}
         key == "nsteps" {steps=$2}
@@ -105,6 +107,13 @@ cd "$SYSTEM_DIR"
 validate_stage() {
     local stage="$1"
     [[ -s "${stage}.gro" && -s "${stage}.log" ]] || fail "Missing outputs: $stage"
+    [[ -s "${stage}.edr" ]] || fail "Missing energy file: ${stage}.edr"
+    awk '
+        $1 == "epsilon-rf" {next}
+        /LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
+        tolower($0) ~ /(^|[[:space:]])[+-]?(nan|inf|infinity)([[:space:]]|$)/ {invalid=1}
+        END {exit invalid}
+    ' "${stage}.mdrun.log" "${stage}.log" || fail "Numerical warning in $stage"
     if [[ "$stage" == mini ]]; then
         awk '
             function finite(value) {
@@ -124,8 +133,20 @@ validate_stage() {
             fail "Minimization did not reach its finite-force criterion; inspect mini.log"
     else
         [[ -s "${stage}.cpt" ]] || fail "Missing checkpoint: $stage"
-        awk '/LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
-            END {exit invalid}' "${stage}.mdrun.log" || fail "Numerical warning in $stage"
+        local suffix
+        for suffix in $(awk '
+            $1 == "init-step" {first=$3}
+            $1 == "nsteps" {steps=$3}
+            $1 ~ /^nst(xout(-compressed)?|vout|fout)$/ && $3 > 0 {interval[$1]=$3}
+            END {
+                for (key in interval) {
+                    n=interval[key]
+                    if ((n - first % n) % n <= steps)
+                        print (key == "nstxout-compressed" ? "xtc" : "trr")
+                }
+            }' "${stage}.processed.mdp"); do
+            [[ -s "${stage}.${suffix}" ]] || fail "Missing trajectory: ${stage}.${suffix}"
+        done
         awk '
             FNR == NR {
                 if ($1 == "nsteps") {steps=$3; have_steps=1}
@@ -136,8 +157,7 @@ validate_stage() {
                 getline; last=$1; have_last=1
             }
             /Finished mdrun/ {finished=1}
-            /LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
-            END {if (!finished || invalid || !have_steps || !have_last || last != steps+initial) exit 1}
+            END {if (!finished || !have_steps || !have_last || last != steps+initial) exit 1}
         ' "${stage}.processed.mdp" "${stage}.log" || fail "Incomplete or unstable stage: $stage"
     fi
 }
@@ -145,10 +165,31 @@ validate_stage() {
 # Canonical setup writes a self-contained topology and its restraint includes here.
 stage_fingerprint() {
     local file
-    for file in "$@" gmx.top index.ndx ./*.itp "$SCRIPT_FILE"; do
-        [[ -f "$file" ]] || continue
-        sha256sum "$file" | awk '{print $1}'
-    done | sha256sum | awk '{print $1}'
+    {
+        for file in "$@" gmx.top index.ndx ./*.itp; do
+            [[ -f "$file" ]] || continue
+            sha256sum "$file" | awk '{print $1}'
+        done
+        printf 'maxwarn=%s\n' "$MAXWARN"
+        sed -E '
+            /^#SBATCH[[:space:]]/d
+            /^PRODUCTION_SEGMENTS="\$\{PRODUCTION_SEGMENTS:-[0-9]+\}"$/d
+            /^STOP_AFTER="\$\{STOP_AFTER:-(mini|eq[1-6])?\}"$/d
+        ' "$SCRIPT_FILE"
+    } | sha256sum | awk '{print $1}'
+}
+
+record_outputs() {
+    local stage="$1" suffix
+    local outputs=("${stage}.gro" "${stage}.log" "${stage}.mdrun.log" "${stage}.edr")
+    validate_stage "$stage"
+    for suffix in cpt xtc trr; do
+        if [[ -f "${stage}.${suffix}" ]]; then
+            outputs+=("${stage}.${suffix}")
+        fi
+    done
+    sha256sum "${outputs[@]}" > "${stage}.outputs.sha256.tmp"
+    mv "${stage}.outputs.sha256.tmp" "${stage}.outputs.sha256"
 }
 
 run_stage() {
@@ -218,10 +259,12 @@ run_stage() {
 
     local started=$SECONDS
     banner "$stage"
-    if [[ "$stage" == mini && -e mini.log ]]; then
-        validate_stage mini
-        sha256sum mini.gro mini.log mini.mdrun.log > mini.outputs.sha256
+    if [[ "$stage" == mini && -e mini.gro ]]; then
+        record_outputs mini
         return
+    fi
+    if [[ "$stage" == mini && -e mini.log && ! -e mini.cpt ]]; then
+        echo "Interrupted minimization without a checkpoint; restarting from the verified TPR"
     fi
     local mdrun_command=(
         "${MDRUN_LAUNCHER[@]}"
@@ -233,12 +276,7 @@ run_stage() {
         mdrun_command+=(-cpi "${stage}.cpt" -append)
     fi
     "${mdrun_command[@]}" 2>&1 | tee -a "${stage}.mdrun.log"
-    validate_stage "$stage"
-    local outputs=("${stage}.gro" "${stage}.log" "${stage}.mdrun.log")
-    if [[ "$stage" != mini ]]; then
-        outputs+=("${stage}.cpt")
-    fi
-    sha256sum "${outputs[@]}" > "${stage}.outputs.sha256"
+    record_outputs "$stage"
     stage_summary "$stage" $((SECONDS - started))
 }
 
@@ -303,8 +341,17 @@ segment_mdp() {
     ' prd.mdp > "$2" || fail "prd.mdp needs a positive nsteps"
 }
 
+stop_if_requested() {
+    if [[ "$STOP_AFTER" == "$1" ]]; then
+        banner "Stopped after $1 for review"
+        exit 0
+    fi
+}
+
 run_stage mini mini.mdp gmx.gro
+stop_if_requested mini
 run_stage eq1 eq1.mdp mini.gro
+stop_if_requested eq1
 previous_stage=eq1
 for eq_stage in eq2 eq3 eq4 eq5 eq6; do
     run_stage \
@@ -312,6 +359,7 @@ for eq_stage in eq2 eq3 eq4 eq5 eq6; do
         "${eq_stage}.mdp" \
         "${previous_stage}.gro" \
         "${previous_stage}.cpt"
+    stop_if_requested "$eq_stage"
     previous_stage="$eq_stage"
 done
 

@@ -200,7 +200,7 @@ def molecule_blocks(path: str | Path) -> list[MoleculeBlock]:
     """Return the [ molecules ] entries with their global atom offsets."""
     section = None
     current = None
-    depth = 0
+    branches = []
     names: dict[str, list[str]] = {}
     charges: dict[int, list[tuple[str, float | None]]] = {}
     molecules = []
@@ -211,29 +211,33 @@ def molecule_blocks(path: str | Path) -> list[MoleculeBlock]:
         if code.startswith("#"):
             directive = code.split(maxsplit=1)[0]
             if directive in {"#if", "#ifdef", "#ifndef"}:
-                depth += 1
-            elif directive == "#endif":
-                depth = max(depth - 1, 0)
+                branches.append(section)
+            elif directive in {"#else", "#elif"} and branches:
+                section = branches[-1]
+            elif directive == "#endif" and branches:
+                branches.pop()
             elif directive == "#include":
-                # An include that was not found locally; its molecules are
-                # unknown, which _atom_names() below reports.
+                if section in {"atoms", "molecules"}:
+                    raise ValueError(
+                        f"{path} has an unresolved include in [ {section} ]. "
+                        "Preprocess it with gmx grompp -pp and use that topology"
+                    )
                 current = None
             continue
-        if depth and section == "atoms" and current is not None:
+        if header := section_name(code):
+            section = header
+            continue
+        if branches and section in {"atoms", "molecules"}:
             # Both branches of a define would be counted, so every later
             # molecule would start at the wrong atom.
             raise ValueError(
-                f"{path} defines atoms inside a conditional block. "
+                f"{path} defines {section} inside a conditional block. "
                 "Preprocess it with gmx grompp -pp and use that topology"
             )
-        header = re.fullmatch(r"\[\s*(\w+)\s*\]", code)
-        if header:
-            section = header.group(1).lower()
-            continue
         fields = code.split()
         if section == "moleculetype":
             current = names.setdefault(fields[0], [])
-            if depth:
+            if branches:
                 raise ValueError(
                     f"{path} defines a molecule inside a conditional block. "
                     "Preprocess it with gmx grompp -pp and use that topology"

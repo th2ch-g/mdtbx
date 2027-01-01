@@ -17,6 +17,8 @@ description: Determine which papers an MD calculation must cite from its run fil
 
    `--facts` files come from `md-check`. `--used` takes the mdtbx commands and
    the libraries that contributed to a result, from your own command history.
+   Commands with no separate citation, such as `gen_posres` and `pca`, can
+   stay in the list. Include the libraries used for the analysis too.
 
 2. Resolve everything under **To confirm** in `CITATIONS.md`. The script exits
    non-zero while any remains. Common cases: a force field the inputs do not

@@ -342,6 +342,7 @@ def run(args):
                 "init-lambda-state": 0,
                 "fep-lambdas": "0.000000 1.000000",
                 "calc-lambda-neighbors": 1,
+                "nstdhdl": args.nstdhdl,
             },
         )
     )
@@ -375,7 +376,11 @@ def run(args):
         underlined_topology,
     )
     plumed_file = outdir / "plumed.dat"
-    plumed_file.write_text("# PLUMED is enabled for Hamiltonian replica exchange.\n")
+    # An empty action list can stall patched GROMACS at the second exchange.
+    plumed_file.write_text(
+        "p: POSITION ATOM=1 NOPBC\n"
+        f"PRINT ARG=p.x STRIDE={args.nstdhdl} FILE=hrex-position.dat\n"
+    )
 
     fep_values = format_lambdas(schedule["fep"])
     vdw_values = format_lambdas(schedule["vdw"])

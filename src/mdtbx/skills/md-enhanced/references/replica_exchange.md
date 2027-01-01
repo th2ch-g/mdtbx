@@ -39,8 +39,17 @@ must give the same energies as the original one; test this once per system.
 
 ```bash
 mpirun -np N gmx_mpi mdrun -deffnm run -multidir rep{1..N} -replex 1000 -ntomp 1
-# REST2, patched GROMACS only; plumed.dat may be empty but must exist in every directory
+# REST2, patched GROMACS only
 mpirun -np N gmx_mpi mdrun -deffnm run -multidir rep{1..N} -replex 1000 -plumed plumed.dat -hrex
+```
+
+For REST2 put the following in each replica's `plumed.dat`. It records one
+coordinate in nm without applying a bias. An empty file can stall the second
+exchange. Check several exchanges before starting a long run.
+
+```text
+p: POSITION ATOM=1 NOPBC
+PRINT ARG=p.x STRIDE=100 FILE=hrex-position.dat
 ```
 
 PLUMED built into GROMACS 2025.0 to 2026.4 (`mdrun -plumed` without the patch) treats

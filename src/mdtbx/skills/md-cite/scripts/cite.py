@@ -14,6 +14,20 @@ from pathlib import Path
 import yaml
 
 SKILL = Path(__file__).resolve().parents[1]
+NO_SEPARATE_CITATION = {
+    "cmd",
+    "skill",
+    "opt_perf",
+    "find_bond",
+    "gen_posres",
+    "mv_crds_mol2",
+    "setup_fep",
+    "run_fep",
+    "equilibrate_fep",
+    "optimize_fep_schedule",
+    "assemble_hybrid_system",
+    "pca",
+}
 STANDARD_RESIDUES = set(
     """
     ACE NME NHE ALA ARG ASH ASN ASP CYM CYS CYX GLH GLN GLU GLY HID HIE HIP HIS
@@ -64,9 +78,10 @@ def log_citations(text):
 def used_tools(names, records):
     used = {name.lower() for name in names}
     for record in records:
-        for evidence in record.get("evidence", {}).values():
-            words = evidence["command"].split()
-            used |= {Path(word).name.lower() for word in words}
+        for scope in [record, *record.get("runs", {}).values()]:
+            for evidence in scope.get("evidence", {}).values():
+                words = evidence["command"].split()
+                used |= {Path(word).name.lower() for word in words}
     return used
 
 
@@ -166,6 +181,8 @@ def unresolved(methods, all_facts, inputs, declared):
             if feature in features and not re.search(pattern, text, re.IGNORECASE):
                 problems.append(f"the force field of {feature} was not identified")
     for name in declared:
+        if name.lower() in NO_SEPARATE_CITATION:
+            continue
         if not any(
             re.fullmatch(method["when"]["used"], name, re.IGNORECASE)
             for method in methods

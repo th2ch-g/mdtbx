@@ -34,6 +34,7 @@ items:
     check: user
   - id: temperature
     stage: run
+    phase: production
     what: Thermostat temperature (K)
     expected: [310]
     source: user
@@ -41,6 +42,7 @@ items:
       code: mdp/ref-t
   - id: length
     stage: run
+    phase: production
     what: Length of one production segment (ns)
     expected: 10
     source: user

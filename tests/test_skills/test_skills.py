@@ -80,12 +80,9 @@ def test_every_command_with_a_method_is_covered():
     patterns = [
         method["when"]["used"] for method in methods if "used" in method["when"]
     ]
-    # These run or convert without adding a published method of their own.
-    neutral = {
-        *("cmd", "skill", "opt_perf", "find_bond", "gen_posres", "mv_crds_mol2"),
-        *("setup_fep", "run_fep", "equilibrate_fep", "optimize_fep_schedule"),
-        *("assemble_hybrid_system", "pca"),
-    }
+    neutral = cite.NO_SEPARATE_CITATION
+    assert neutral <= set(_commands())
+    assert cite.unresolved(methods, [], {}, ["gen_posres", "pca"]) == []
     for name in set(_commands()) - neutral:
         assert any(re.fullmatch(pattern, name, re.I) for pattern in patterns), name
 

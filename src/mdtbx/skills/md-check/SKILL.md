@@ -19,13 +19,16 @@ this directory (`mdtbx skill md-check --path`).
    # setup: the TPR of the first restrained stage and its grompp output
    facts.py -s eq1.tpr --grompp-log eq1.grompp.log -o facts-setup.json
    # run: each finished stage
-   facts.py -s prd1.tpr -g prd1.log -e prd1.edr -o facts-prd1.json
+   facts.py -s prd1.tpr -g prd1.log --mdrun-log prd1.mdrun.log -e prd1.edr -o facts-prd1.json
    # analysis: the trajectory that was analysed
-   facts.py -s prd1.tpr -f fitted.xtc -o facts-analysis.json
+   facts.py -s fitted.tpr -f fitted.xtc -o facts-analysis.json
    ```
 
    The TPR and the trajectory must contain the same atoms; for a reduced
    trajectory use the reduced TPR written in `md-analyze`.
+   Check the exit status of `grompp` first. Use the TPR and complete combined
+   log from that invocation. If the captured mdrun output is unavailable,
+   omit `--mdrun-log` and report that stderr was not checked.
 
    The `system` and `mdp` facts describe the TPR. For anything not covered,
    see `references/facts.md`.
@@ -36,16 +39,26 @@ this directory (`mdtbx skill md-check --path`).
    check.py evidence protocol.yaml ID --actual VALUE --command "..." --file OUTPUT
    ```
 
+   For run items, add the same `--facts` and `--phase` to `evidence`
+   and `decide` as to `run`. A measurement or decision for one segment
+   does not transfer to another. Re-record run evidence from older records.
+
 3. Compare:
 
    ```bash
    check.py run protocol.yaml --stage setup --facts facts-setup.json -o check-setup.json
+   check.py run protocol.yaml --stage run --phase production --facts facts-prd1.json
    ```
+
+   For `mini` use `--phase minimization`, for `eq1` through `eq6` use
+   `--phase equilibration`, and for each production segment use
+   `--phase production`. Fixed checks run in every phase.
 
 ## When it stops
 
-`check.py run` exits non-zero for any difference, however small, and for any
-item that could not be verified. There is no tolerance to adjust. Then
+`check.py run` exits non-zero for unresolved differences and unverified
+items. Integer counts are exact. Real values are compared at the printed
+precision of `gmx dump` (relative tolerance 1e-5). When a check stops
 
 1. find out why (rounding to whole molecules, lipids removed near rings, a
    wrong selection, a failed stage),
@@ -58,7 +71,7 @@ item that could not be verified. There is no tolerance to adjust. Then
    ```
 
    A decision covers only that exact actual value. `fixed/` checks also need
-   `--expected`.
+   `--expected`. Missing values must be measured before a decision can apply.
 
 Never call `approve` or `decide` on your own judgement, and never pass
 `-maxwarn` to silence `grompp`: report the warning.

@@ -14,8 +14,10 @@
   MDP, and a PLUMED `RESTRAINT` with a different `AT`:
 
   ```text
-  a: COM NDX_FILE=index.ndx NDX_GROUP=TARGET1
-  b: COM NDX_FILE=index.ndx NDX_GROUP=TARGET2
+  group1: GROUP NDX_FILE=index.ndx NDX_GROUP=TARGET1
+  group2: GROUP NDX_FILE=index.ndx NDX_GROUP=TARGET2
+  a: COM ATOMS=group1
+  b: COM ATOMS=group2
   d: DISTANCE ATOMS=a,b
   r: RESTRAINT ARG=d AT=1.5 KAPPA=1000
   PRINT ARG=d,r.bias STRIDE=1000 FILE=COLVAR

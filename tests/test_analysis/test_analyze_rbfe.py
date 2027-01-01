@@ -3,6 +3,21 @@ import pytest
 from mdtbx.analysis.analyze_rbfe import calculate
 
 
+def test_rejects_the_same_leg_through_an_alias(tmp_path):
+    from types import SimpleNamespace
+
+    from mdtbx.analysis.analyze_rbfe import run
+
+    leg = tmp_path / "bar.json"
+    leg.write_text(
+        '{"delta_g_kj_mol": 1, "uncertainty_kj_mol": 0.1, "temperature_k": 300}'
+    )
+    alias = tmp_path / "copy.json"
+    alias.hardlink_to(leg)
+    with pytest.raises(ValueError, match="different result files"):
+        run(SimpleNamespace(complex=leg, solvent=alias))
+
+
 def test_calculate_uses_complex_minus_solvent_and_ki_ratio():
     result = calculate(
         complex_delta_g=5.0,

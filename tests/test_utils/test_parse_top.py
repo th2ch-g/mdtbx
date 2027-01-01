@@ -198,3 +198,28 @@ def test_molecule_blocks_reports_types_and_charges(tmp_path):
 
     assert [block.first_atom for block in blocks] == [1, 3]
     assert blocks[1].parameters == [("c3", 0.1), ("oh", -0.1)]
+
+
+def test_molecule_blocks_accepts_parmed_water_branches(tmp_path):
+    from mdtbx.utils.parse_top import molecule_blocks
+
+    topology = tmp_path / "water.top"
+    topology.write_text(
+        "[ moleculetype ]\nWAT 3\n[ atoms ]\n"
+        "1 OW 1 WAT O 1 -0.8\n2 HW 1 WAT H1 1 0.4\n3 HW 1 WAT H2 1 0.4\n"
+        "#ifdef FLEXIBLE\n[ bonds ]\n1 2 1 0.1 1000\n"
+        "#else\n[ settles ]\n1 1 0.09572 0.15136\n#endif\n"
+        "[ moleculetype ]\nLIG 3\n[ atoms ]\n1 C 1 LIG C 1 0\n"
+        "[ system ]\nwater\n[ molecules ]\nWAT 2\nLIG 1\n"
+    )
+    assert molecule_blocks(topology)[1].first_atom == 7
+    valid = topology.read_text()
+    for before, after in [
+        ("WAT 2", "#ifdef SOLV\nWAT 2\n#endif"),
+        ("WAT 2", '#include "unknown.itp"'),
+        ("#ifdef FLEXIBLE", '#include "unknown.itp"\n#ifdef FLEXIBLE'),
+        ("[ settles ]", "4 HW 1 WAT H3 1 0"),
+    ]:
+        topology.write_text(valid.replace(before, after))
+        with pytest.raises(ValueError, match="grompp -pp"):
+            molecule_blocks(topology)

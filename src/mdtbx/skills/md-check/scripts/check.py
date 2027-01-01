@@ -6,14 +6,16 @@
   check.py run      protocol.yaml --stage STAGE --facts facts.json
 
 Run `approve` and `decide` only after the user has answered. Any difference
-stops the workflow; there is no built-in tolerance.
+stops the workflow, apart from the printed precision of real values.
 """
 
 import argparse
+import copy
 import datetime
 import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +23,15 @@ import yaml
 from facts import fingerprint
 
 STAGES = ("setup", "run", "analysis")
+PHASES = ("minimization", "equilibration", "production")
+RUN_CHECKS = {
+    "fixed/finished",
+    "fixed/finite",
+    "fixed/lincs-warnings",
+    "fixed/constraint-failures",
+    "fixed/maximum-force",
+    "fixed/last-step",
+}
 SOURCES = {"user", "default", "agent"}
 RESOLVED = {"match", "accepted"}
 # gmx dump prints six significant digits.
@@ -38,12 +49,23 @@ def load_protocol(path):
         raise ProtocolError("protocol has no items")
     seen = set()
     for item in items:
+        if not isinstance(item, dict):
+            raise ProtocolError("each protocol item must be a mapping")
         name = item.get("id")
-        if not name or name in seen or str(name).startswith("fixed/"):
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in seen
+            or name.startswith("fixed/")
+        ):
             raise ProtocolError(f"missing, repeated, or reserved id: {name}")
         seen.add(name)
         if item.get("stage") not in STAGES:
             raise ProtocolError(f"{name}: stage must be one of {STAGES}")
+        if "phase" in item and (item["stage"] != "run" or item["phase"] not in PHASES):
+            raise ProtocolError(
+                f"{name}: phase is only for run items and must be one of {PHASES}"
+            )
         if item.get("source") not in SOURCES:
             raise ProtocolError(f"{name}: source must be one of {sorted(SOURCES)}")
         if "expected" not in item:
@@ -105,6 +127,13 @@ def _as_json(value):
 
 
 def lookup(facts, path):
+    if ion := re.fullmatch(r"system/ions/[^/()]+(\([+-]\d+(?:\.\d+)?\))", str(path)):
+        ions = lookup(facts, "system/ions")
+        if isinstance(ions, dict):
+            label = path.split("/")[-1]
+            if label not in ions and not any(key.endswith(ion[1]) for key in ions):
+                return 0
+            return ions.get(label)
     value = facts
     for part in str(path).split("/"):
         if isinstance(value, dict) and part in value:
@@ -164,6 +193,8 @@ def fixed_checks(stage, facts):
         yield "finished", True, lookup(facts, "log/finished")
         yield "finite", False, lookup(facts, "log/not_finite")
         yield "lincs-warnings", 0, lookup(facts, "log/lincs_warnings")
+        if failures := lookup(facts, "log/constraint_failures"):
+            yield "constraint-failures", 0, failures
         if minimization:
             yield (
                 "maximum-force",
@@ -201,7 +232,7 @@ def _judge(name, expected, actual, record):
         status = "match" if agrees(expected, actual) else "mismatch"
     decision = record["decisions"].get(name)
     if (
-        status != "match"
+        status == "mismatch"
         and decision
         and decision["expected"] == json.loads(_as_json(expected))
         and decision["actual"] == json.loads(_as_json(actual))
@@ -210,14 +241,32 @@ def _judge(name, expected, actual, record):
     return status
 
 
-def evaluate(protocol, record, stage, facts):
+def _run_record(protocol, record, facts, phase):
+    if phase is None and any("phase" in item for item in protocol["items"]):
+        raise ProtocolError("specify --phase for this protocol")
+    integrator = lookup(facts, "mdp/integrator")
+    if phase and integrator:
+        minimizing = integrator in {"steep", "cg", "l-bfgs"}
+        if minimizing != (phase == "minimization"):
+            raise ProtocolError(f"{phase} is incompatible with integrator {integrator}")
+    key = _items_hash([phase, facts])
+    return record.setdefault("runs", {}).setdefault(
+        key, {"phase": phase, "evidence": {}, "decisions": {}}
+    )
+
+
+def evaluate(protocol, record, stage, facts, phase=None):
+    if stage == "run":
+        record = _run_record(protocol, record, facts, phase)
+    elif phase is not None:
+        raise ProtocolError("--phase applies only to --stage run")
     rows = []
     stale = stale_sources(facts.get("sources", []))
     for name, expected, actual in fixed_checks(stage, facts):
         name = f"fixed/{name}"
         rows.append((name, "code", expected, actual, "fixed"))
     for item in protocol["items"]:
-        if item["stage"] != stage:
+        if item["stage"] != stage or ("phase" in item and item["phase"] != phase):
             continue
         check, name = item["check"], item["id"]
         actual, how = None, "user"
@@ -336,15 +385,33 @@ def main(argv=None):
             command.add_argument(
                 "--expected", help="as YAML; needed for a fixed/ check"
             )
+        if action != "approve":
+            command.add_argument(
+                "--phase", choices=PHASES, help="Which part of the run to check"
+            )
+            command.add_argument("--facts", required=action == "run")
         if action == "run":
             command.add_argument("--stage", choices=STAGES, required=True)
-            command.add_argument("--facts", required=True)
             command.add_argument("-o", "--output", help="write the results as JSON")
     args = parser.parse_args(argv)
 
     protocol = load_protocol(args.protocol)
     record = load_record(args.protocol)
     if args.action == "approve":
+        if record["approvals"] and approval_problem(protocol, record):
+            previous = record["approvals"][-1]
+            before = {item["id"]: _items_hash(item) for item in previous["items"]}
+            unchanged = {
+                item["id"]
+                for item in protocol["items"]
+                if before.get(item["id"]) == _items_hash(item)
+            }
+            for key in ("evidence", "decisions", "runs"):
+                if record.get(key):
+                    previous[key] = copy.deepcopy(record[key])
+            for scope in [record, *record.get("runs", {}).values()]:
+                for key in ("evidence", "decisions"):
+                    scope[key] = {k: v for k, v in scope[key].items() if k in unchanged}
         record["approvals"].append(
             {
                 "date": _today(),
@@ -356,9 +423,27 @@ def main(argv=None):
         print(f"Recorded the approval of {len(protocol['items'])} items")
         return 0
     if args.action in {"evidence", "decide"}:
+        problem = approval_problem(protocol, record)
+        if problem:
+            raise ProtocolError(problem)
         fixed = args.id.startswith("fixed/")
-        if not fixed and args.id not in {item["id"] for item in protocol["items"]}:
+        item = next((i for i in protocol["items"] if i["id"] == args.id), None)
+        if not fixed and item is None:
             raise ProtocolError(f"unknown item: {args.id}")
+        scope = record
+        if args.id in RUN_CHECKS or (item and item["stage"] == "run"):
+            if not args.facts:
+                raise ProtocolError(
+                    "--facts is required for run evidence and decisions"
+                )
+            facts = json.loads(Path(args.facts).read_text())
+            scope = _run_record(protocol, record, facts, args.phase)
+            if item and "phase" in item and item["phase"] != args.phase:
+                raise ProtocolError(f"{args.id} belongs to phase {item['phase']}")
+        elif args.phase or args.facts:
+            raise ProtocolError(
+                "--facts and --phase apply only to run evidence and decisions"
+            )
         entry = {"date": _today(), "actual": yaml.safe_load(args.actual)}
         if args.action == "evidence":
             if fixed:
@@ -368,7 +453,7 @@ def main(argv=None):
                 {"path": str(Path(path).resolve()), "fingerprint": fingerprint(path)}
                 for path in args.file
             ]
-            record["evidence"][args.id] = entry
+            scope["evidence"][args.id] = entry
         else:
             if fixed and args.expected is None:
                 raise ProtocolError("--expected is required for a fixed/ check")
@@ -378,7 +463,7 @@ def main(argv=None):
                 if fixed
                 else json.loads(_as_json(_expected_of(protocol, args.id)))
             )
-            record["decisions"][args.id] = entry
+            scope["decisions"][args.id] = entry
         save_record(args.protocol, record)
         print(f"Recorded {args.action} for {args.id}")
         return 0
@@ -388,11 +473,13 @@ def main(argv=None):
         print(f"STOP: {problem}")
         return 1
     facts = json.loads(Path(args.facts).read_text())
-    results, stale = evaluate(protocol, record, args.stage, facts)
+    results, stale = evaluate(protocol, record, args.stage, facts, args.phase)
     show(results)
     open_items = [row["id"] for row in results if row["status"] not in RESOLVED]
     if args.output:
         payload = {"stage": args.stage, "results": results, "stale": stale}
+        if args.phase:
+            payload["phase"] = args.phase
         Path(args.output).write_text(
             json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
         )

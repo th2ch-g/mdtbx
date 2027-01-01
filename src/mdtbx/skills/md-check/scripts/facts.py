@@ -279,8 +279,12 @@ def describe_trajectory(universe, path):
     return result
 
 
-def describe_log(path):
+def describe_log(path, mdrun_log=None):
     text = Path(path).read_text(errors="replace")
+    # Infinite reaction-field permittivity is a valid input parameter.
+    diagnostics = [re.sub(r"(?m)^[ \t]*epsilon-rf\s*=.*$", "", text)]
+    if mdrun_log:
+        diagnostics.append(Path(mdrun_log).read_text(errors="replace"))
     steps = re.findall(r"^\s+Step\s+Time\s*\n\s*(\d+)\s+(\S+)", text, re.MULTILINE)
     version = re.search(r"GROMACS version:\s+(\S+)", text)
     force = re.search(r"Maximum force\s*=\s*(\S+)", text)
@@ -289,8 +293,16 @@ def describe_log(path):
         "version": version[1] if version else None,
         "last_step": int(steps[-1][0]) if steps else None,
         "last_ps": float(steps[-1][1]) if steps else None,
-        "lincs_warnings": len(re.findall(r"LINCS WARNING", text)),
-        "not_finite": "not finite" in text,
+        "lincs_warnings": max(log.count("LINCS WARNING") for log in diagnostics),
+        "constraint_failures": max(
+            log.count("constraint failure") for log in diagnostics
+        ),
+        "not_finite": any(
+            re.search(
+                r"not finite|(?:^|\s)[+-]?(?:nan|inf(?:inity)?)(?=\s|$)", log, re.I
+            )
+            for log in diagnostics
+        ),
     }
     if force:
         result["maximum_force"] = float(force[1])
@@ -299,11 +311,24 @@ def describe_log(path):
 
 def describe_grompp(path):
     text = Path(path).read_text(errors="replace")
-    pattern = r"^(NOTE|WARNING|ERROR) \d+ .*?\n(.*?)(?=\n\s*\n)"
+    pattern = r"^(NOTE|WARNING|ERROR) \d+[^\n]*\n(.*?)(?=\n\s*\n|\Z)"
     found = re.findall(pattern, text, re.MULTILINE | re.DOTALL)
     messages = defaultdict(list)
     for kind, body in found:
         messages[kind.lower() + "s"].append(" ".join(body.split()))
+    for failure in re.finditer(
+        r"^(?:Fatal error:|Error in user input:|Inconsistency in user input:|"
+        r"Invalid command-line options|File input/output error:|"
+        r".*Command failed with exit code \d+)[^\n]*(?:\n[^\n]+)?",
+        text,
+        re.MULTILINE,
+    ):
+        messages["errors"].append(" ".join(failure[0].split()))
+    if not messages["errors"] and not re.search(
+        r"GROMACS reminds you:|This run will generate roughly|Command finished successfully\.",
+        text,
+    ):
+        messages["errors"].append("No indication that grompp completed")
     return {key: messages.get(key, []) for key in ("notes", "warnings", "errors")}
 
 
@@ -363,6 +388,7 @@ def main():
     parser.add_argument("-s", "--tpr", help="run input file")
     parser.add_argument("-f", "--trajectory")
     parser.add_argument("-g", "--log", help="mdrun log")
+    parser.add_argument("--mdrun-log", help="captured mdrun stdout and stderr")
     parser.add_argument("-e", "--energy", help="edr file")
     parser.add_argument("--grompp-log", help="captured grompp output")
     parser.add_argument(
@@ -378,6 +404,8 @@ def main():
 
     if args.trajectory and not args.tpr:
         parser.error("--trajectory needs --tpr")
+    if args.mdrun_log and not args.log:
+        parser.error("--mdrun-log needs --log")
     facts = {}
     if args.tpr:
         import MDAnalysis
@@ -394,12 +422,19 @@ def main():
                 if args.trajectory:
                     facts["trajectory"] = describe_trajectory(universe, args.trajectory)
     if args.log:
-        facts["log"] = describe_log(args.log)
+        facts["log"] = describe_log(args.log, args.mdrun_log)
     if args.grompp_log:
         facts["grompp"] = describe_grompp(args.grompp_log)
     if args.energy:
         facts["energy"] = describe_energy(args.gmx, args.energy, args.terms, args.begin)
-    inputs = [args.tpr, args.trajectory, args.log, args.grompp_log, args.energy]
+    inputs = [
+        args.tpr,
+        args.trajectory,
+        args.log,
+        args.mdrun_log,
+        args.grompp_log,
+        args.energy,
+    ]
     inputs = [path for path in inputs if path]
     if not inputs:
         parser.error("nothing to inspect")

@@ -30,10 +30,13 @@ preprocessing and analysis. If none is installed, use `md-install`.
    ```
 
 4. Submit only with the user's authorization, within the agreed number of
-   simultaneous jobs.
-5. After each stage, run `md-check --stage run`. Check temperature, pressure,
-   density, and box size over time before starting production; reaching the last
-   step does not mean the system is equilibrated.
+   simultaneous jobs. Use `sbatch --export=ALL,STOP_AFTER=eq6 run_slurm.sh`
+   to stop for review before production. To review earlier stages individually,
+   set `STOP_AFTER` to `mini` or the relevant `eq1` through `eq5` instead.
+5. Follow `md-check` for each finished stage with `--stage run` and its
+   `--phase`. Check temperature, pressure, density, and box size over time.
+   Once equilibrated, submit the same script without `STOP_AFTER` for
+   production. Without this variable the script runs all stages in one job.
 
 Report finished, running, pending, and failed stages separately.
 
@@ -42,7 +45,12 @@ Report finished, running, pending, and failed stages separately.
 Resubmit the same script. It verifies checksums of inputs and outputs, resumes
 from `STAGE.cpt` with `-append`, and refuses to continue when an input changed.
 Never delete `.cpt`, `.tpr`, or `*.sha256`, and never continue from a `.gro`
-alone. To change a condition, get approval and use a new directory.
+alone. A minimization interrupted before writing its final structure and
+without a checkpoint restarts from the verified TPR. Completed stages also
+verify energy and trajectory files. Keep the original runner for existing
+runs. Scheduler directives may change. Extend an approved run by setting
+`PRODUCTION_SEGMENTS` to the new total on submission. To change a physical
+condition, get approval and use a new directory.
 
 ## Failure
 

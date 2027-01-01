@@ -21,6 +21,10 @@
 Averages never equal the target exactly. Give such items a criterion,
 `expected: {min: 309, max: 311}`, and have the user approve it.
 
+Use the exact ion labels from the TPR. An absent label counts as zero only
+when the inventory contains no ions of that charge. Otherwise check the names
+for aliases before recording a count.
+
 ## Checks to propose by system
 
 - **Ligand**: net charge, chirality and bond orders against the source, no

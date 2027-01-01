@@ -125,11 +125,40 @@ def test_native_segments_and_restart(tmp_path, restrained):
     for path, (digest, modified) in tprs.items():
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
         assert path.stat().st_mtime_ns == modified
+    for name in ("prd1.xtc", "prd2.edr"):
+        output = tmp_path / name
+        saved = output.rename(tmp_path / (name + ".saved"))
+        result = run(["bash", "run_slurm.sh"], tmp_path, environment, check=False)
+        assert result.returncode != 0
+        assert "Changed completed outputs" in result.stderr
+        saved.rename(output)
     with (tmp_path / "prd.mdp").open("a") as handle:
         handle.write("; A changed protocol must not reuse the old TPR.\n")
     result = run(["bash", "run_slurm.sh"], tmp_path, environment, check=False)
     assert result.returncode != 0
     assert "Inputs changed for prd1" in result.stderr
+
+
+def test_review_boundary_and_interrupted_minimization(tmp_path):
+    prepare(tmp_path, False)
+    environment = {
+        "GROMACS_BIN": GROMACS,
+        "SLURM_JOB_ID": "native-test",
+        "STOP_AFTER": "mini",
+    }
+    run(["bash", "run_slurm.sh"], tmp_path, environment)
+    assert not (tmp_path / "eq1.tpr").exists()
+    (tmp_path / "mini.outputs.sha256").unlink()
+    (tmp_path / "mini.gro").unlink()
+    (tmp_path / "mini.log").write_text("Interrupted\n")
+    script = tmp_path / "run_slurm.sh"
+    script.write_text(script.read_text().replace("24:00:00", "36:00:00"))
+    environment["STOP_AFTER"] = "eq1"
+    result = run(["bash", "run_slurm.sh"], tmp_path, environment)
+    assert "restarting from the verified TPR" in result.stdout
+    assert (tmp_path / "mini.gro").exists()
+    assert (tmp_path / "eq1.outputs.sha256").exists()
+    assert not (tmp_path / "eq2.tpr").exists()
 
 
 def test_native_unconverged_minimization_is_not_complete(tmp_path):

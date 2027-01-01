@@ -241,6 +241,14 @@ def run(args):
             plumed_file = Path(manifest["plumed_file"]).expanduser().resolve()
             if not plumed_file.is_file():
                 raise FileNotFoundError(f"PLUMED input not found: {plumed_file}")
+            if not any(
+                line.partition("#")[0].strip()
+                for line in plumed_file.read_text().splitlines()
+            ):
+                raise ValueError(
+                    "FEP/REST needs an active PLUMED input for repeated exchanges. "
+                    "Use the unbiased POSITION and PRINT actions in md-enhanced."
+                )
             command.extend(["-plumed", str(plumed_file), "-hrex", "-dlb", "no"])
         run_cmd(command, log=f"Finished {len(selected)} FEP windows")
         return {"windows": [index for index, _directory in selected]}

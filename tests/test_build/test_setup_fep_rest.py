@@ -92,7 +92,10 @@ def test_run_generates_plumed_rest_replicas(tmp_path, monkeypatch):
     assert manifest["hrex"] is True
     assert manifest["gmx_executable"] == "gmx_mpi"
     assert manifest["plumed_executable"] == "plumed"
-    assert (base / "plumed.dat").is_file()
+    plumed = (base / "plumed.dat").read_text()
+    assert "POSITION ATOM=1" in plumed
+    assert "PRINT ARG=p.x STRIDE=5" in plumed
+    assert "nstdhdl                  = 5" in (base / "preprocess.mdp").read_text()
     assert sum(call[0][1] == "partial_tempering" for call in calls) == 4
     assert sum(call[0][1] == "grompp" for call in calls) == 5
 

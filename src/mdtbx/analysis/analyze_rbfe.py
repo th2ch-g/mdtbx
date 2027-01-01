@@ -97,6 +97,8 @@ def run(args):
     solvent_path, solvent_data, solvent_delta_g, solvent_uncertainty = _result(
         args.solvent
     )
+    if complex_path.samefile(solvent_path):
+        raise ValueError("Complex and solvent legs must use different result files")
     temperature = args.temperature
     for label, data in (("complex", complex_data), ("solvent", solvent_data)):
         recorded = data.get("temperature_k")
