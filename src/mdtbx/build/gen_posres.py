@@ -20,7 +20,7 @@ def _preprocessor_symbol(output_prefix: str) -> str:
 
 def add_subcmd(subparsers):
     """
-    mdtbx gen_posres -g structure.gro -p topology.top
+    mdtbx gen_posres -p topology.top -s "protein and backbone"
     """
     parser = subparsers.add_parser(
         "gen_posres",

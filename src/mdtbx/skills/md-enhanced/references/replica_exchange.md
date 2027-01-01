@@ -33,6 +33,11 @@ With pressure coupling, use the same barostat and pressure everywhere.
 4. `gmx_mpi grompp` with the same MDP for all: every replica runs at T_min.
    A charged hot region gives a net-charge warning for λ < 1; report it.
 
+Run the HREX control from `md-install` before REST2 or PLUMED REUS.
+Verify setup for each REST2 TPR separately with `md-check`. The scaled
+charges and LJ parameters change the system identity. Record approved
+charge deviations separately for each replica.
+
 The replica with λ = 1 is the physical ensemble. At λ = 1 the scaled topology
 must give the same energies as the original one; test this once per system.
 

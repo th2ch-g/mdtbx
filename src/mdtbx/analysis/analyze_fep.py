@@ -7,8 +7,8 @@ import tempfile
 from pathlib import Path
 
 from ..logger import generate_logger
-from ..utils.fep import KJ_TO_KCAL, load_fep_manifest
-from ..utils.convergence import convergence_ranges
+from ..utils.fep import verify_fep_windows, KJ_TO_KCAL, load_fep_manifest
+from ..utils.convergence import convergence_ranges, sample_range
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -60,6 +60,11 @@ def add_subcmd(subparsers):
         type=int,
         default=0,
         help="Number of equal-duration convergence blocks; 0 disables analysis",
+    )
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Analyze incomplete windows and mark the result as partial",
     )
     parser.set_defaults(func=run)
 
@@ -172,6 +177,8 @@ def run(args):
     missing = [path for path in dhdl_files if not path.is_file()]
     if missing:
         raise FileNotFoundError(f"Missing Delta H file: {missing[0]}")
+    allow_partial = getattr(args, "allow_partial", False)
+    statuses = verify_fep_windows(gmx, base, manifest, allow_partial=allow_partial)
     temperature = _dhdl_temperature(dhdl_files)
     if temperature is None:
         temperature = args.temperature
@@ -182,18 +189,25 @@ def run(args):
             f"--temperature {args.temperature:g} K differs from the simulated "
             f"{temperature:g} K"
         )
+    start, stop, partial = sample_range(
+        statuses,
+        enumerate(dhdl_files),
+        args.begin,
+        args.end,
+        allow_partial=allow_partial,
+    )
     ranges = (
         convergence_ranges(
             dhdl_files,
-            args.begin,
-            args.end,
+            start,
+            stop,
             convergence_blocks,
         )
         if convergence_blocks
         else None
     )
-    analysis_begin = ranges["effective_begin_ps"] if ranges else args.begin
-    analysis_end = ranges["effective_end_ps"] if ranges else args.end
+    analysis_begin = ranges["effective_begin_ps"] if ranges else start
+    analysis_end = ranges["effective_end_ps"] if ranges else stop
 
     prefix = (
         Path(args.output_prefix).expanduser() if args.output_prefix else base / "bar"
@@ -212,6 +226,7 @@ def run(args):
     )
     log_path.write_text(log_text)
     output = {
+        "partial": partial,
         "method": "BAR",
         "mode": manifest["mode"],
         "delta_g_kj_mol": delta_g,

@@ -31,7 +31,23 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
 - `decouple` removes charges, then van der Waals. ΔG is for _removing_ the
   molecule from the solvent; ΔG of solvation is its negative.
 - `-b` is in ps, per window.
-- `run_fep --nsteps` after a checkpoint means additional steps.
+- `run_fep --nsteps` after a checkpoint means additional steps. The TPR
+  defines the minimum duration. A shorter override or wall-time stop
+  returns exit 3 and stops the sequence at the incomplete window.
+  Resume from that window with `--start-window` and keep the checkpoint.
+  To finish an interrupted extension, specify the remaining steps.
+- Keep each TPR, log and captured `*.mdrun.log` with its window.
+  `analyze_fep` and `analyze_fep_rest` require complete, equal-length runs.
+  Keep the same time step, start step, time origin and output interval
+  in every window. Check every scheduled Delta H sample, or the rerun
+  energies at the TRR output interval for FEP/REST.
+- Use `--allow-partial` only for exploratory analysis of complete rows
+  from the start through a common cutoff. Missing tails set `partial`
+  to true. Gaps, repeated times, malformed rows and incompatible time
+  grids stop the analysis even with this option. Copy running files only
+  at a complete record boundary. The reported times are the first and
+  last included samples. At least two samples per window must remain.
+  Partial results cannot be combined with `analyze_rbfe`.
 - `--multidir --replex 1000` needs a GROMACS with MPI and one rank per window:
   add `--mpi-launcher 'mpirun -np {ntmpi}'` or the `srun` equivalent.
 
@@ -46,8 +62,10 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
    For replica directories of `setup_fep_rest` add nothing else: REST scaling is
    in the topology, not in the parameters.
 
-2. Every window finished (`facts.py -g`), and the same time was discarded from
-   each.
+2. Check each window with `facts.py -s TPR -g LOG -e EDR` and
+   `check.py run` for the production phase. Include `--mdrun-log` if available.
+   Compare the final step against the target and discard the same time
+   in every window. A finished process can have stopped early.
 3. Neighbouring windows overlap: read the per-pair ΔG, its error, and the
    histograms in `bar_histogram.xvg`. A pair whose histograms do not overlap has
    a meaningless error estimate, however small.

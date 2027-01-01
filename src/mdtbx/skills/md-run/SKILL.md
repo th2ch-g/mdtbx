@@ -56,6 +56,15 @@ mkdir ../benchmark
 
 ## Restart
 
+For thread-MPI builds, apply a benchmark result through
+`--cpus-per-task` and the `MDRUN_NTMPI` environment variable.
+The CPU count must divide evenly among ranks. Changing the script's
+mdrun options invalidates completed stages.
+
+Only one runner can own a directory. After a forced kill, confirm that
+the job and all its steps are gone before removing an empty
+`.mdtbx.lock` directory with `rmdir`.
+
 Resubmit the same script. It verifies checksums of inputs and outputs, resumes
 from `STAGE.cpt` with `-append`, and refuses to continue when an input changed.
 Keep topology includes local and readable, including nested and conditional
@@ -72,6 +81,8 @@ condition, get approval and use a new directory.
 ## Failure
 
 Read the first error in `STAGE.mdrun.log`, then the last energies.
+A SETTLE failure requires inspection of water contacts and packing,
+even when minimization later reaches the requested force.
 
 | symptom                            | usual cause                                                  |
 | ---------------------------------- | ------------------------------------------------------------ |

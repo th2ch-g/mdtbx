@@ -28,7 +28,9 @@ this directory (`mdtbx skill md-check --path`).
    The TPR and the trajectory must contain the same atoms; for a reduced
    trajectory use the reduced TPR written in `md-analyze`.
    Check the exit status of `grompp` first. Use the TPR and complete combined
-   log from that invocation. If the captured mdrun output is unavailable,
+   log from that invocation. The log must identify grompp and show completion.
+   A banner from another GROMACS tool cannot establish preprocessing.
+   If the captured mdrun output is unavailable,
    omit `--mdrun-log` and report that stderr was not checked.
    Keep the runner's prepared and output checksum files next to the TPR.
    When given a runner TPR and log, the script also reads the matching
@@ -37,7 +39,9 @@ this directory (`mdtbx skill md-check --path`).
    matching parameters and times alone cannot prove file identity.
 
    The `system` and `mdp` facts describe the TPR. For anything not covered,
-   see `references/facts.md`.
+   see `references/facts.md`. Use `log/time_ns` for the actual duration
+   including any extension. `-b` must leave energy samples. Inspect missing
+   energy terms and any unavailable uncertainty before reporting a value.
 
 2. Measure every `agent` item and record the evidence:
 

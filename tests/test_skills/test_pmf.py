@@ -238,3 +238,25 @@ def test_other_coordinates_and_dimensions(
         with pytest.raises(SystemExit) as stopped:
             pmf.main(arguments)
         assert message in f"{stopped.value}{capsys.readouterr().err}"
+
+
+@pytest.mark.parametrize("row", ["9 0.1", "8 0.1", "10 inf", "10 nan", "10", "10 1 2"])
+def test_pullx_invalid_sample(tmp_path, row):
+    path = tmp_path / "samples.xvg"
+    rows = [f"{i} {i}" for i in range(20)]
+    rows[10] = row
+    path.write_text("\n".join(rows))
+    with pytest.raises(ValueError):
+        pmf.read_pullx(path, 1, 12)
+
+
+def test_copied_pullx_is_rejected_before_mbar(tmp_path, monkeypatch):
+    paths = [tmp_path / f"{i}.xvg" for i in (1, 2)]
+    for path in paths:
+        path.write_text(f"# {path.name}\n" + "".join(f"{i} {i}\n" for i in range(15)))
+    monkeypatch.setattr(
+        pmf.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="")
+    )
+    monkeypatch.setattr(pmf, "read_window", lambda *a: {})
+    with pytest.raises(ValueError, match="Identical sample"):
+        pmf.main(["--tpr", "1.tpr", "2.tpr", "--pullx", *map(str, paths), "-b", "0"])

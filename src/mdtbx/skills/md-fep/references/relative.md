@@ -62,7 +62,13 @@ mdtbx run_fep --path fep_rest --multidir --replex 1000 --ntomp 1
 mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
 ```
 
-- Needs PLUMED and a GROMACS patched with it (`md-install`).
+- Needs PLUMED and a GROMACS patched with it (`md-install`). Before
+  `-hrex`, `run_fep` runs a control with equal Hamiltonians with two ranks.
+  Use `{ntmpi}` in a custom launcher so the rank count can change.
+- Check setup for every scaled replica with its own TPR and preprocessing
+  log. The charges and LJ tables change its system identity. Get explicit
+  approval for any non-neutral intermediate and record the measured
+  difference for that replica before running the production checks.
 - Keep the generated `plumed.dat`. It records the first atom's x coordinate
   in nm without bias at the `--nstdhdl` interval. An empty action list can
   stall the second exchange. Test several exchanges before production.
@@ -87,5 +93,6 @@ mdtbx analyze_rbfe --complex fep_complex/bar.json --solvent fep_solvent/bar.json
     --ligand-a A --ligand-b B --ki-a 10 --ki-a-error 1 --ki-b 100 --ki-b-error 10 --ki-unit nM
 ```
 
+For FEP/REST, use each leg's `fep_rest_result.json` in place of `bar.json`.
 Use separate result files for the two legs at the same temperature. An
 experimental value measured as IC50 is not a Ki.

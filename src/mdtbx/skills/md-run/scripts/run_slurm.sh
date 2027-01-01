@@ -24,6 +24,18 @@ PRODUCTION_SEGMENTS="${PRODUCTION_SEGMENTS:-10}"
 STOP_AFTER="${STOP_AFTER:-}"
 MDRUN_LAUNCHER=(srun)
 MDRUN_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}")
+if [[ -n "${MDRUN_NTMPI:-}" ]]; then
+    [[ "$MDRUN_NTMPI" =~ ^[1-9][0-9]*$ ]] || {
+        echo "Invalid MDRUN_NTMPI" >&2
+        exit 2
+    }
+    cpus="${SLURM_CPUS_PER_TASK:-1}"
+    if ((cpus % MDRUN_NTMPI != 0)); then
+        echo "MDRUN_NTMPI must divide SLURM_CPUS_PER_TASK" >&2
+        exit 2
+    fi
+    MDRUN_OPTIONS=(-ntomp "$((cpus / MDRUN_NTMPI))" -ntmpi "$MDRUN_NTMPI")
+fi
 MINIMIZATION_OPTIONS=(-ntomp "${SLURM_CPUS_PER_TASK:-1}" -nb cpu -pme cpu -bonded cpu -update cpu)
 
 CHECK_ONLY=false
@@ -104,6 +116,9 @@ fi
 
 [[ -n "${SLURM_JOB_ID:-}" ]] || fail "Run this script inside a Slurm allocation"
 cd "$SYSTEM_DIR"
+mkdir .mdtbx.lock || fail "Cannot lock $SYSTEM_DIR; check for another running job"
+trap 'rmdir .mdtbx.lock' EXIT
+export LC_ALL=C
 
 validate_stage() {
     local stage="$1"
@@ -111,7 +126,7 @@ validate_stage() {
     [[ -s "${stage}.edr" ]] || fail "Missing energy file: ${stage}.edr"
     awk '
         $1 == "epsilon-rf" {next}
-        /LINCS WARNING|constraint failure|force on at least one atom is not finite/ {invalid=1}
+        /LINCS WARNING|constraint failure|can not be settled|cannot be settled|force on at least one atom is not finite/ {invalid=1}
         tolower($0) ~ /(^|[[:space:]])[+-]?(nan|inf|infinity)([[:space:]]|$)/ {invalid=1}
         END {exit invalid}
     ' "${stage}.mdrun.log" "${stage}.log" || fail "Numerical warning in $stage"

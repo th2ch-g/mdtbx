@@ -47,7 +47,7 @@ items:
     expected: 10
     source: user
     check:
-      code: mdp/time_ns
+      code: log/time_ns
   - id: rmsd-fit
     stage: analysis
     what: Atoms used for the RMSD fit

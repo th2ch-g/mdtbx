@@ -7,6 +7,7 @@ from pathlib import Path
 from ..logger import generate_logger
 from .fep import render_fep_mdp, temperature_mdp_overrides
 from .proc import run_cmd
+from .gmx_log import verify_mdrun
 
 LOGGER = generate_logger(__name__)
 _GPU_DYNAMICAL_INTEGRATORS = {"bd", "md", "md-vv", "md-vv-avek", "sd"}
@@ -163,17 +164,26 @@ def run(args):
             *(["-ntmpi", str(args.ntmpi)] if args.ntmpi is not None else []),
             *_gpu_options(args.gpu_offload, integrator),
         ]
-        run_cmd(mdrun, cwd=stage_dir)
+        stderr = stage_dir / "stage.mdrun.log"
+        with stderr.open("w") as stream:
+            run_cmd(mdrun, cwd=stage_dir, stderr=stream)
+        diagnostics = verify_mdrun(stage_dir / "stage.log", stderr=stderr)
         current_structure = stage_dir / "stage.gro"
         if not current_structure.is_file():
             raise FileNotFoundError(
                 f"Equilibration output not found: {current_structure}"
             )
         current_checkpoint = stage_dir / "stage.cpt"
+        if (
+            integrator in _GPU_DYNAMICAL_INTEGRATORS
+            and not current_checkpoint.is_file()
+        ):
+            raise RuntimeError(f"Missing checkpoint: {current_checkpoint}")
         stages.append(
             {
                 "index": number,
                 "name": stage_name,
+                **diagnostics,
                 "source_mdp": str(source_mdp),
                 "structure": str(current_structure),
                 "checkpoint": str(current_checkpoint)

@@ -36,11 +36,11 @@
   when:
     mdp:
       constraint-algorithm: lincs
-      nsteps: .+
+    system: bond_constraints
 - method: SETTLE for rigid water
   cite: [miyamoto1992settle]
   when:
-    system: water
+    system: settles
 - method: Accelerated weight histogram
   cite: [lindahl2014awh]
   when:

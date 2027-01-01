@@ -62,7 +62,11 @@ The profile includes that bias, and the output lists those coordinates.
 Windows that restrain two coordinates at varying centres need a
 two-dimensional analysis.
 
-It stops when neighbouring windows do not overlap. Compare once with
+Each window needs its own sample series with finite values and strictly
+increasing times, including the portion before `-b`. Repair restart overlaps
+against the checkpoints. The script rejects duplicate files and identical
+series across windows. It stops when neighbouring windows do not overlap.
+Compare once with
 
 ```bash
 mdtbx cmd gmx wham -it tpr.dat -ix pullx.dat -b 200 -temp 310 -unit kJ -nBootstrap 100

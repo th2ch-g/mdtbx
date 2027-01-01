@@ -320,6 +320,7 @@ def test_agreement_has_no_hidden_tolerance(expected, actual, result):
 def test_grompp_messages_are_collected(tmp_path):
     path = tmp_path / "grompp.log"
     path.write_text(
+        "Command line:\n  gmx grompp -f md.mdp\n"
         "NOTE 1 [file md.mdp]:\n  A note\n  on two lines\n\n"
         "WARNING 1 [file topol.top, line 3]:\n  Bad thing\n\n"
         "This run will generate roughly 1 Mb of data\n"
@@ -425,7 +426,10 @@ def test_protocol_template_scopes_production_targets():
         skill.available()["md-plan"] / "assets/protocol.yaml"
     )
     record = {"decisions": {}, "evidence": {}}
-    facts = {"mdp": {"integrator": "md", "ref-t": [310], "time_ns": 0.125}}
+    facts = {
+        "mdp": {"integrator": "md", "ref-t": [310], "time_ns": 10},
+        "log": {"time_ns": 0.125},
+    }
     with pytest.raises(check.ProtocolError, match="--phase"):
         check.evaluate(protocol, record, "run", facts)
     with pytest.raises(check.ProtocolError, match="incompatible"):
@@ -704,3 +708,163 @@ def test_leaflets_flag_orientation_against_position_even_across_pbc(shift):
     leaves, unknown = facts_module._leaflets(fragments, 94)
     assert leaves == {side: {"OL-PA-PC": 1} for side in ("upper", "lower", "unknown")}
     assert unknown == [7]
+
+
+def test_strict_json_and_constraint_diagnostics(tmp_path):
+    parameters = facts_module.read_run_parameters("   epsilon-rf = inf\n")
+    assert parameters["epsilon-rf"] == "inf"
+    json.dumps(parameters, allow_nan=False)
+    log = tmp_path / "stage.log"
+    log.write_text("One or more water molecules can not be settled.\n")
+    assert facts_module.describe_log(log)["constraint_failures"] == 1
+
+
+def test_energy_output_cadence_and_recorded_extension():
+    facts = {
+        "mdp": {"dt": 0.002, "init-step": 303, "nsteps": 303, "nstenergy": 100},
+        "log": {
+            "last_step": 806,
+            "last_ps": 1.612,
+            "restart_step": 606,
+            "override_steps": 200,
+        },
+        "energy": {},
+        "energy_times": {"first_ps": 0.8, "last_ps": 1.612},
+    }
+    times = {name: expected for name, expected, _ in check.fixed_checks("run", facts)}
+    assert times["energy-first-ps"] == 0.8
+    assert times["last-step"] == 806
+    assert times["last-ps"] == pytest.approx(1.612)
+
+
+@pytest.mark.parametrize("bounds", ["{max: 1e-3}", "{min: true}", "{min: 2, max: 1}"])
+def test_invalid_range_is_a_protocol_error(tmp_path, bounds):
+    path = tmp_path / "protocol.yaml"
+    path.write_text(
+        "items:\n  - id: limit\n    stage: run\n    source: user\n"
+        f"    expected: {bounds}\n    check: {{code: mdp/dt}}\n"
+    )
+    with pytest.raises(check.ProtocolError, match="limit"):
+        check.load_protocol(path)
+
+
+def test_grompp_requires_actual_preprocessing(tmp_path):
+    path = tmp_path / "wrong.log"
+    path.write_text(
+        "Command line:\n  gmx dump -s foo.tpr\nGROMACS reminds you: hello\n"
+    )
+    assert facts_module.describe_grompp(path)["errors"]
+
+
+def test_flat_bottom_restraint_count(tmp_path):
+    _system(tmp_path)
+    top = tmp_path / "topol.top"
+    top.write_text(top.read_text().replace("1 1 500 500 500", "1 2 1 0.12 250"))
+    subprocess.run(
+        [
+            "gmx",
+            "grompp",
+            "-f",
+            "md.mdp",
+            "-c",
+            "conf.gro",
+            "-r",
+            "conf.gro",
+            "-p",
+            "topol.top",
+            "-o",
+            "flat.tpr",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    f = _facts(tmp_path, "-s", "flat.tpr")
+    restraints = f["system"]["restraints"]
+    assert restraints["atoms"] == 1
+    flat = restraints["groups"][0]["flat_bottom"][0]
+    assert flat == pytest.approx(
+        {"geometry": 1, "radius_nm": 0.12, "k_kj_mol_nm2": 250}
+    )
+
+
+@pytest.mark.parametrize("change,duplicates,gaps", [(0, 0, 0), (-1, 1, 1), (1, 1, 1)])
+def test_late_trajectory_timestamps(change, duplicates, gaps):
+    times = np.arange(1000000, 1000201, dtype=np.float32)
+    times[42] += change
+    universe = SimpleNamespace(
+        atoms=[0],
+        load_new=lambda path: None,
+        trajectory=[SimpleNamespace(time=float(t)) for t in times],
+    )
+    observed = facts_module.describe_trajectory(universe, "late.xtc")
+    assert observed["repeated_or_backward"] == duplicates
+
+    assert observed["gaps"] == gaps
+
+
+@pytest.mark.parametrize("path", ["mdp/time_ns", "log/time_ns"])
+def test_run_length_is_measured_after_extension(path):
+    item = {"id": "length", "source": "user", "stage": "run", "check": {"code": path}}
+    facts = {"mdp": {"time_ns": 0.004}, "log": {"time_ns": 0.006}}
+    for expected, status in [(0.004, "mismatch"), (0.006, "match")]:
+        item["expected"] = expected
+        rows, _ = check.evaluate({"items": [item]}, {}, "run", facts, "production")
+        assert rows[-1]["status"] == status
+
+
+def test_empty_energy_interval_is_not_a_valid_average(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        facts_module.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0,
+            stdout="All statistics are over 0 points\nTemperature -nan -- -nan 0 (K)\n",
+        ),
+    )
+    with pytest.raises(ValueError, match="No energy samples"):
+        facts_module.describe_energy(
+            "gmx", tmp_path / "fake.edr", ["Temperature"], 1000
+        )
+    rows, _ = check.evaluate(
+        {"items": []}, {}, "run", {"energy": {"Temperature": {"average": "-nan"}}}
+    )
+    assert any(
+        row["id"] == "fixed/finite-Temperature" and row["status"] == "mismatch"
+        for row in rows
+    )
+
+
+@pytest.mark.parametrize("stride,count", [(0.04, 501), (0.1, 20001)])
+def test_fractional_interval_with_mixed_float32_precision(stride, count):
+    times = (np.arange(count) * stride).astype(np.float32)
+
+    def describe(values):
+        universe = SimpleNamespace(
+            atoms=[0],
+            load_new=lambda path: None,
+            trajectory=[SimpleNamespace(time=float(t)) for t in values],
+        )
+        return facts_module.describe_trajectory(universe, "fractional.xtc")
+
+    assert describe(times)["gaps"] == 0
+    assert describe(np.delete(times, 10))["gaps"] == 1
+
+
+def test_quiet_grompp_needs_preprocessing_evidence(tmp_path):
+    log = tmp_path / "grompp.log"
+    quiet = "Generating 1-4 interactions: fudge = 1\nThis run will generate roughly 0 Mb of data\n"
+    log.write_text(quiet)
+    assert not facts_module.describe_grompp(log)["errors"]
+    for failure in ["Killed", "Software inconsistency error:\nBad input"]:
+        log.write_text(quiet + failure + "\n")
+        assert facts_module.describe_grompp(log)["errors"]
+
+
+def test_reverse_times_are_not_gaps(tmp_path):
+    universe = SimpleNamespace(atoms=[0], load_new=lambda path: None, trajectory=[])
+    with pytest.raises(ValueError, match="No trajectory frames"):
+        facts_module.describe_trajectory(universe, tmp_path / "empty.xtc")
+    universe.trajectory = [SimpleNamespace(time=t) for t in (30, 20, 10, 5)]
+    result = facts_module.describe_trajectory(universe, tmp_path / "reverse.xtc")
+    assert result["gaps"] == 0 and result["repeated_or_backward"] == 3
+    assert "interval_ps" not in result

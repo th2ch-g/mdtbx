@@ -287,3 +287,23 @@ def test_sander_input_starts_with_a_title_line():
 
     assert not first.lstrip().startswith("&")
     assert second == "&cntrl"
+
+
+def test_model_can_be_located_from_rism1d(tmp_path, monkeypatch):
+    model = tmp_path / "dat/rism1d/mdl/cSPCE.mdl"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    monkeypatch.delenv("AMBERHOME", raising=False)
+    monkeypatch.setattr(
+        place_solvent.shutil, "which", lambda name: str(tmp_path / "bin" / name)
+    )
+    assert place_solvent._resolve_solvent_model_path("cSPCE") == model
+
+
+def test_sander_executable_is_resolved_before_changing_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    exe = tmp_path / "sander"
+    exe.touch(mode=0o700)
+    args = _run_args(tmp_path, use_sander=True, sander="./sander")
+    place_solvent._validate_args(args)
+    assert args.sander == str(exe)

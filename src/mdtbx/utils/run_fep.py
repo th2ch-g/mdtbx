@@ -1,9 +1,11 @@
 import argparse
 import shlex
+import shutil
+import subprocess
 from pathlib import Path
 
 from ..logger import generate_logger
-from .fep import load_fep_manifest, require_correct_lj_pme
+from .fep import load_fep_manifest, require_correct_lj_pme, verify_fep_window
 from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -173,6 +175,33 @@ def _mpi_prefix(args, *, is_fep_rest, window_count, multidir):
     return prefix
 
 
+def _check_hrex(args, gmx):
+    script = (
+        Path(__file__).resolve().parents[1] / "skills/md-install/scripts/check_hrex.sh"
+    )
+    control = argparse.Namespace(mpi_launcher=args.mpi_launcher, ntmpi=2, ntomp=1)
+    launcher = _mpi_prefix(control, is_fep_rest=True, window_count=2, multidir=True)
+    run_cmd(["bash", str(script), gmx, *launcher], log="HREX control passed")
+
+
+def _run_windows(command, selected, deffnm, gmx, cwd=None):
+    stderr = selected[0][1] / f"{deffnm}.mdrun.log"
+    try:
+        with stderr.open("w") as stream:
+            run_cmd(command, cwd=cwd, stderr=stream)
+    except subprocess.CalledProcessError:
+        LOGGER.error("See %s for mdrun diagnostics", stderr)
+        raise
+    for _, directory in selected[1:]:
+        shutil.copyfile(stderr, directory / stderr.name)
+    progress = []
+    for index, directory in selected:
+        result = verify_fep_window(gmx, directory, deffnm, index)
+        progress.append(result)
+        LOGGER.info("Finished FEP window %d at step %d", index, result["last_step"])
+    return progress
+
+
 def run(args):
     base, manifest = load_fep_manifest(args.path)
     selected = _selected_windows(
@@ -192,6 +221,8 @@ def run(args):
     runtime_options = _runtime_options(args, external_mpi=bool(mpi_prefix))
     gmx = args.gmx or manifest.get("gmx_executable", "gmx")
 
+    if "/" in gmx:
+        gmx = str(Path(gmx).expanduser().resolve())
     for index, directory in selected:
         tpr = directory / f"{deffnm}.tpr"
         if not tpr.is_file():
@@ -249,10 +280,15 @@ def run(args):
                     "FEP/REST needs an active PLUMED input for repeated exchanges. "
                     "Use the unbiased POSITION and PRINT actions in md-enhanced."
                 )
+            _check_hrex(args, gmx)
             command.extend(["-plumed", str(plumed_file), "-hrex", "-dlb", "no"])
-        run_cmd(command, log=f"Finished {len(selected)} FEP windows")
-        return {"windows": [index for index, _directory in selected]}
+        progress = _run_windows(command, selected, deffnm, gmx)
+        return {
+            "windows": [index for index, _directory in selected],
+            "progress": progress,
+        }
 
+    progress = []
     for index, directory in selected:
         command = [
             *mpi_prefix,
@@ -267,5 +303,7 @@ def run(args):
         checkpoint = directory / f"{deffnm}.cpt"
         if not args.no_continue and checkpoint.is_file():
             command.extend(["-cpi", checkpoint.name])
-        run_cmd(command, cwd=directory, log=f"Finished FEP window {index}")
-    return {"windows": [index for index, _directory in selected]}
+        progress.extend(
+            _run_windows(command, [(index, directory)], deffnm, gmx, directory)
+        )
+    return {"windows": [index for index, _directory in selected], "progress": progress}

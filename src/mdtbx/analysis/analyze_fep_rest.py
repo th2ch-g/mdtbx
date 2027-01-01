@@ -7,8 +7,13 @@ import numpy as np
 
 from ..config import GAS_CONSTANT_KJ
 from ..logger import generate_logger
-from ..utils.convergence import convergence_ranges
-from ..utils.fep import KJ_TO_KCAL, load_fep_manifest, require_correct_lj_pme
+from ..utils.convergence import convergence_ranges, sample_range
+from ..utils.fep import (
+    verify_fep_windows,
+    KJ_TO_KCAL,
+    load_fep_manifest,
+    require_correct_lj_pme,
+)
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -65,6 +70,11 @@ def add_subcmd(subparsers):
         type=int,
         default=0,
         help="Number of equal-duration convergence blocks; 0 disables analysis",
+    )
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Analyze incomplete windows and mark the result as partial",
     )
     parser.set_defaults(func=run)
 
@@ -329,6 +339,8 @@ def run(args):
         if not path.is_file():
             raise FileNotFoundError(f"FEP/REST input not found: {path}")
 
+    allow_partial = getattr(args, "allow_partial", False)
+    statuses = verify_fep_windows(args.gmx, base, manifest, allow_partial=allow_partial)
     rerun_root = base / "rerun_energy"
     energy_paths = {}
     for simulation in range(len(windows)):
@@ -344,18 +356,26 @@ def run(args):
                 tprs[evaluation],
                 rerun_root / f"sim_{simulation:03d}_eval_{evaluation:03d}",
             )
+    start, stop, partial = sample_range(
+        statuses,
+        ((simulation, path) for (simulation, _), path in energy_paths.items()),
+        args.begin,
+        args.end,
+        allow_partial=allow_partial,
+        rerun=True,
+    )
     ranges = (
         convergence_ranges(
             energy_paths.values(),
-            args.begin,
-            args.end,
+            start,
+            stop,
             convergence_blocks,
         )
         if convergence_blocks
         else None
     )
-    analysis_begin = ranges["effective_begin_ps"] if ranges else args.begin
-    analysis_end = ranges["effective_end_ps"] if ranges else args.end
+    analysis_begin = ranges["effective_begin_ps"] if ranges else start
+    analysis_end = ranges["effective_end_ps"] if ranges else stop
 
     pair_results, delta_g, uncertainty = _calculate_bar(
         energy_paths,
@@ -370,6 +390,7 @@ def run(args):
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output = {
+        "partial": partial,
         "method": "neighbor BAR from cross-Hamiltonian reruns",
         "workflow": "fep-rest",
         "temperature_k": temperature,

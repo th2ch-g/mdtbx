@@ -179,7 +179,9 @@ pixi run mdtbx --json build_solution -i protein.pdb -o solution   # result as JS
 ```
 
 The exit code is 0 for success, 2 for invalid input, 3 for a failed external
-program, and 1 for anything unexpected; `--debug` shows the traceback.
+program or incomplete simulation, and 1 for anything unexpected.
+Incomplete FEP runs return `"status": "incomplete"` with `--json`.
+Use `--debug` to see the traceback.
 
 ### PyMOL AI commands
 

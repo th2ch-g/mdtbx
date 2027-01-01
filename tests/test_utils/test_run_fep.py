@@ -6,6 +6,9 @@ import pytest
 from mdtbx.utils import run_fep
 
 
+pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
+
+
 def _fep_setup(tmp_path, count=3):
     base = tmp_path / "fep"
     base.mkdir()
@@ -15,6 +18,10 @@ def _fep_setup(tmp_path, count=3):
         directory = base / name
         directory.mkdir()
         (directory / "fep.tpr").write_text("tpr")
+        (directory / "fep.log").write_text(
+            f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
+            " Step Time\n 10 1.0\nFinished mdrun\n"
+        )
         windows.append({"index": index, "directory": name})
     manifest = {
         "schema_version": 1,
@@ -147,7 +154,9 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
 
     run_fep.run(_args(base, multidir=True, replex=100, gmx=None))
 
-    command = calls[0][0]
+    control, command = [call[0] for call in calls]
+    assert control[1].endswith("check_hrex.sh")
+    assert control[2:] == ["gmx_mpi", "mpirun", "-np", "2"]
     assert command[:5] == ["mpirun", "-np", "3", "gmx_mpi", "mdrun"]
     assert "-plumed" in command
     assert command[command.index("-plumed") + 1] == str(plumed.resolve())
@@ -157,7 +166,7 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     plumed.write_text("  # HREX\n\n")
     with pytest.raises(ValueError, match="active PLUMED"):
         run_fep.run(_args(base, multidir=True, replex=100, gmx=None))
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_fep_rest_accepts_scheduler_launcher_template(tmp_path, monkeypatch):
@@ -185,7 +194,8 @@ def test_fep_rest_accepts_scheduler_launcher_template(tmp_path, monkeypatch):
         )
     )
 
-    command = calls[0][0]
+    control, command = [call[0] for call in calls]
+    assert control[-3:] == ["srun", "--ntasks", "2"]
     assert command[:4] == ["srun", "--ntasks", "6", "gmx"]
     assert "-ntmpi" not in command
 
@@ -210,3 +220,52 @@ def test_fep_rest_requires_exchange(tmp_path):
 
     with pytest.raises(ValueError, match="--multidir"):
         run_fep.run(_args(base))
+
+
+def test_stops_at_first_incomplete_window(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+    path = base / "lambda_000" / "fep.log"
+    path.write_text(path.read_text().replace("10 1.0", "5 0.5"))
+    calls = []
+    monkeypatch.setattr(run_fep, "run_cmd", lambda *a, **kw: calls.append(a))
+    with pytest.raises(RuntimeError, match="expected step 10, last step 5"):
+        run_fep.run(_args(base, maxh=0.001))
+    assert len(calls) == 1
+
+
+def test_multidir_diagnostics_follow_each_window(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+
+    def warning(command, **kwargs):
+        kwargs["stderr"].write(
+            "Water molecule starting at atom 10 can not be settled.\n"
+        )
+
+    monkeypatch.setattr(run_fep, "run_cmd", warning)
+    with pytest.raises(RuntimeError, match="Numerical warning"):
+        run_fep.run(_args(base, multidir=True))
+    logs = list(base.glob("lambda_*/fep.mdrun.log"))
+    assert len(logs) == 3
+    assert all("settled" in p.read_text() for p in logs)
+    monkeypatch.setattr(run_fep, "run_cmd", lambda *a, **kw: None)
+    run_fep.run(_args(base, multidir=True, no_continue=True))
+    assert all(not p.read_text() for p in logs)
+
+
+def test_hrex_control_failure_prevents_mdrun(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+    path = base / "fep_manifest.json"
+    data = json.loads(path.read_text())
+    plumed = base / "plumed.dat"
+    plumed.write_text("p: POSITION ATOM=1 NOPBC\n")
+    data.update(workflow="fep-rest", plumed_file=str(plumed))
+    path.write_text(json.dumps(data))
+
+    def fail(command, **kwargs):
+        assert command[1].endswith("check_hrex.sh")
+        raise RuntimeError("HREX control failed")
+
+    monkeypatch.setattr(run_fep, "run_cmd", fail)
+    with pytest.raises(RuntimeError, match="HREX control"):
+        run_fep.run(_args(base, multidir=True, replex=10))
+    assert not list(base.glob("lambda_*/fep.mdrun.log"))

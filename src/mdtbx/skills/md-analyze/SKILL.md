@@ -19,8 +19,9 @@ additional analysis is welcome but must be labelled as such.
    mdtbx cmd gmx trjcat -f prd1.xtc prd2.xtc -o joined.xtc
    ```
 
-   The joined length must equal the sum of the segments. Put it in the protocol
-   as `trajectory/last_ps`.
+   The joined duration must equal the sum of the segments. Check
+   `trajectory/first_ps` and set `trajectory/last_ps` to the starting
+   time plus that duration.
 
    PaCS-MD cycles restart their clocks: use `mdtbx pacs_trjcat`.
 
@@ -54,7 +55,7 @@ additional analysis is welcome but must be labelled as such.
    atom and residue names. Check chain and residue correspondence yourself
    when numbering differs. Fit selections must have matching atom names
    in order. With `--gmx`, omit `-r`, `-scr` and `-sfr` and pass GROMACS
-   group names to `-sct` and `-sft`. For example, for MDTraj
+   exact group names or numbers to `-sct` and `-sft`. For example, for MDTraj
    with the fitted TPR coordinates as reference, run
 
    ```bash

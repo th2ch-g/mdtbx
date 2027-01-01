@@ -102,6 +102,8 @@ def run(args):
     temperature = args.temperature
     for label, data in (("complex", complex_data), ("solvent", solvent_data)):
         recorded = data.get("temperature_k")
+        if data.get("partial"):
+            raise ValueError(f"Cannot combine a partial {label} result")
         if recorded is None:
             raise ValueError(f"The {label} result does not record its temperature")
         if temperature is None:

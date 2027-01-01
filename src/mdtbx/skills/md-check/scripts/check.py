@@ -21,6 +21,7 @@ from pathlib import Path
 
 import yaml
 from facts import fingerprint
+from mdtbx.utils.gmx_log import target_step
 
 STAGES = ("setup", "run", "analysis")
 PHASES = ("minimization", "equilibration", "production")
@@ -62,6 +63,16 @@ def load_protocol(path):
             raise ProtocolError(f"{name}: source must be one of {sorted(SOURCES)}")
         if "expected" not in item:
             raise ProtocolError(f"{name}: expected is missing")
+        expected = item["expected"]
+        if isinstance(expected, dict) and expected.keys() & {"min", "max"}:
+            if not set(expected) <= {"min", "max"} or not all(
+                map(_is_number, expected.values())
+            ):
+                raise ProtocolError(
+                    f"{name}: min and max must be finite numbers (use 1.0e-3 for 0.001)"
+                )
+            if expected.get("min", -math.inf) > expected.get("max", math.inf):
+                raise ProtocolError(f"{name}: min exceeds max")
         check = item.get("check")
         if check != "user" and not (
             isinstance(check, dict)
@@ -186,6 +197,9 @@ def fixed_checks(stage, facts):
         for key, value in (lookup(facts, "log/parameters") or {}).items():
             if key in parameters:
                 yield f"log-{key}", parameters[key], value
+        for term, stats in (facts.get("energy") or {}).items():
+            if stats is not None:
+                yield f"finite-{term}", True, _is_number(stats.get("average"))
         minimization = str(parameters.get("integrator")) in {"steep", "cg", "l-bfgs"}
         yield "finished", True, lookup(facts, "log/finished")
         yield "finite", False, lookup(facts, "log/not_finite")
@@ -199,14 +213,19 @@ def fixed_checks(stage, facts):
                 lookup(facts, "log/maximum_force"),
             )
         else:
-            steps = parameters.get("nsteps")
-            total = None if steps is None else steps + parameters.get("init-step", 0)
+            total = (
+                target_step(parameters, facts.get("log") or {})
+                if "nsteps" in parameters
+                else None
+            )
             yield "last-step", total, lookup(facts, "log/last_step")
             if total is not None and "dt" in parameters:
-                start = (
-                    parameters.get("tinit", 0)
-                    + parameters.get("init-step", 0) * parameters["dt"]
+                initial = parameters.get("init-step", 0)
+                stride = parameters.get("nstenergy", 1)
+                first = (
+                    min(initial + (-initial % stride), total) if stride > 0 else total
                 )
+                start = parameters.get("tinit", 0) + first * parameters["dt"]
                 end = parameters.get("tinit", 0) + total * parameters["dt"]
                 yield "last-ps", end, lookup(facts, "log/last_ps")
                 if "energy" in facts:
@@ -311,7 +330,10 @@ def evaluate(protocol, record, stage, facts, phase=None):
             decision = record["decisions"].get(name)
             actual = decision["actual"] if decision else None
         elif "code" in check:
-            how, actual = "code", lookup(facts, check["code"])
+            path = check["code"]
+            if stage == "run" and path == "mdp/time_ns":
+                path = "log/time_ns"
+            how, actual = "code", lookup(facts, path)
         else:
             how = "agent"
             evidence = record["evidence"].get(name)

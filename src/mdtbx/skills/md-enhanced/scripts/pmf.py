@@ -172,12 +172,17 @@ def read_pullx(path, coordinate, begin):
     if column is None:
         raise ValueError(f"{path} has no column for coordinate {coordinate}")
     # An interrupted run can end in the middle of a line.
-    complete = [row for row in rows if len(row) == len(rows[0])]
-    if not complete or len(complete[0]) <= column:
+    if len(rows) > 1 and len(rows[-1]) < len(rows[0]):
+        rows.pop()
+    if any(len(row) != len(rows[0]) for row in rows):
+        raise ValueError(f"Malformed pullx row in {path}")
+    if not rows or len(rows[0]) <= column:
         raise ValueError(
             f"No complete pull samples for coordinate {coordinate} in {path}"
         )
-    data = np.array(complete, dtype=float)
+    data = np.array(rows, dtype=float)
+    if not np.isfinite(data).all() or np.any(np.diff(data[:, 0]) <= 0):
+        raise ValueError(f"Non-finite or unordered pull samples in {path}")
     values = data[data[:, 0] >= begin, column]
     if len(values) < 10:
         raise ValueError(f"{path} has only {len(values)} samples after {begin} ps")
@@ -249,6 +254,8 @@ def main(argv=None):
             parser.error("give one --plumed input per COLVAR and a single distance")
     elif args.plumed:
         parser.error("--plumed requires --colvar")
+    if len({Path(path).resolve() for path in paths}) != len(paths):
+        raise ValueError("Repeated sample file")
     windows, samples = [], []
     for i, (tpr, path) in enumerate(zip(args.tpr, paths)):
         dump = subprocess.run(
@@ -261,6 +268,10 @@ def main(argv=None):
         else:
             windows.append(read_window(dump, args.coordinate))
             samples.append(read_pullx(path, args.coordinate, args.begin))
+    if len({hashlib.sha256(values.tobytes()).digest() for values in samples}) != len(
+        samples
+    ):
+        raise ValueError("Identical sample series in different windows")
     if args.colvar:
         if any(w["definitions"] != windows[0]["definitions"] for w in windows):
             sys.exit("PLUMED distance definitions or index files differ")

@@ -93,7 +93,7 @@ def system_features(facts):
     system = facts.get("system", {})
     residues = set(system.get("residues", {}))
     ions = {name.partition("(")[0] for name in system.get("ions", {})}
-    features = set()
+    features = {key for key in ("bond_constraints", "settles") if system.get(key)}
     if system.get("water"):
         features.add("water")
     if ions:

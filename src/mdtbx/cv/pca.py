@@ -1,4 +1,5 @@
 import argparse
+import re
 from pathlib import Path
 import tempfile
 
@@ -57,12 +58,10 @@ def _save_pca_npz(
     explained_variance_ratio,
     mean_xyz,
     atom_indices,
-    topology,
+    metadata,
     args,
 ):
-    atom_names, residue_ids, residue_names, chain_ids = _per_atom_metadata(
-        topology, atom_indices
-    )
+    atom_names, residue_ids, residue_names, chain_ids = metadata
     output_path = save_npz(
         output_npz,
         scores=pc,
@@ -90,10 +89,11 @@ def _save_pca_npz(
         else args.selection_fit_ref,
     )
     LOGGER.info(f"Saved PCA metadata to {output_path}")
+    return output_path
 
 
 def _save_pca_metadata(output_npz, pc, pca_model, trj, atom_indices_cal, args):
-    _save_pca_npz(
+    return _save_pca_npz(
         output_npz,
         pc,
         pca_model.components_.reshape(pca_model.n_components_, -1, 3),
@@ -101,7 +101,7 @@ def _save_pca_metadata(output_npz, pc, pca_model, trj, atom_indices_cal, args):
         pca_model.explained_variance_ratio_,
         pca_model.mean_.reshape(-1, 3),
         atom_indices_cal,
-        trj.top,
+        _per_atom_metadata(trj.top, atom_indices_cal),
         args,
     )
 
@@ -117,12 +117,57 @@ def _load_gmx_projections(path, n_components):
     return blocks[:, :, 1].T
 
 
+def _gmx_groups(index):
+    groups = []
+    for line in Path(index).read_text().splitlines():
+        line = line.partition(";")[0].strip()
+        if match := re.fullmatch(r"\[(.+)\]", line):
+            groups.append((match[1].strip(), []))
+        elif line:
+            if not groups:
+                raise ValueError(f"Missing GROMACS group header in {index}")
+            groups[-1][1].extend(int(field) - 1 for field in line.split())
+    return groups
+
+
+def _gmx_group(groups, selection):
+    key = selection.casefold()
+    if key.isdigit():
+        matches = [int(key)] if int(key) < len(groups) else []
+    else:
+        matches = [i for i, (name, _) in enumerate(groups) if name.casefold() == key]
+    if len(matches) != 1:
+        raise ValueError(f"Unknown or ambiguous GROMACS group: {selection}")
+    number = matches[0]
+    atoms = np.array(groups[number][1], dtype=int)
+    if not atoms.size or np.any(atoms < 0):
+        raise ValueError(f"Invalid GROMACS group: {selection}")
+    return number, atoms
+
+
+def _source_metadata(path, indices):
+    if Path(path).suffix.lower() == ".tpr":
+        import MDAnalysis
+
+        atoms = MDAnalysis.Universe(path).atoms[indices]
+        return (
+            atoms.names.astype(str),
+            atoms.resids,
+            atoms.resnames.astype(str),
+            atoms.segindices,
+        )
+    import mdtraj as md
+
+    return _per_atom_metadata(md.load_topology(path), indices)
+
+
 def _save_gmx_pca_metadata(
     output_npz,
     pc,
     average_structure_path,
     eigenvector_path,
     eigenvalue_path,
+    atom_indices,
     args,
 ):
     import mdtraj as md
@@ -146,14 +191,15 @@ def _save_gmx_pca_metadata(
     if components.shape[0] < args.n_components:
         raise ValueError("Not enough eigenvector frames in eigenvec.trr")
 
-    atom_indices = np.arange(average_trj.n_atoms)
+    if len(atom_indices) != average_trj.n_atoms:
+        raise ValueError("GROMACS average and index group sizes differ")
     eigenvalue_sum = all_eigenvalues.sum()
     if np.isclose(eigenvalue_sum, 0.0):
         explained_variance_ratio = np.zeros_like(eigenvalues)
     else:
         explained_variance_ratio = eigenvalues / eigenvalue_sum
 
-    _save_pca_npz(
+    return _save_pca_npz(
         output_npz,
         pc,
         components,
@@ -161,7 +207,7 @@ def _save_gmx_pca_metadata(
         explained_variance_ratio,
         average_trj.xyz[0],
         atom_indices,
-        average_trj.top,
+        _source_metadata(args.topology, atom_indices),
         args,
     )
 
@@ -189,7 +235,7 @@ def add_subcmd(subparsers):
         "--selection_cal_trj",
         type=str,
         required=True,
-        help="Selection for trajectory (MDtraj Atom selection language)",
+        help="MDTraj selection or GROMACS group name or number with --gmx",
     )
     parser.add_argument(
         "-scr",
@@ -202,7 +248,7 @@ def add_subcmd(subparsers):
         "--selection_fit_trj",
         type=str,
         required=True,
-        help="Selection for trajectory (MDtraj Atom selection language)",
+        help="MDTraj selection or GROMACS group name or number with --gmx",
     )
     parser.add_argument(
         "-sfr",
@@ -240,6 +286,7 @@ def add_subcmd(subparsers):
 def run(args):
     if args.n_components < 1:
         raise ValueError("--n_components must be positive")
+    extra = []
     if args.gmx:
         if args.reference or args.selection_cal_ref or args.selection_fit_ref:
             LOGGER.warning(
@@ -254,10 +301,18 @@ def run(args):
 
             if args.output_average is not None:
                 average_structure_path = ensure_output_parent(args.output_average)
-            elif args.output_npz is not None:
-                average_structure_path = temp_path / "average.pdb"
             else:
-                average_structure_path = None
+                average_structure_path = temp_path / "average.pdb"
+            index = args.index
+            if not index:
+                index = temp_path / "groups.ndx"
+                run_cmd(
+                    ["gmx", "make_ndx", "-f", args.topology, "-o", str(index)],
+                    input="q\n",
+                )
+            groups = _gmx_groups(index)
+            fit, _ = _gmx_group(groups, args.selection_fit_trj)
+            group, indices = _gmx_group(groups, args.selection_cal_trj)
 
             cmd = [
                 "gmx",
@@ -266,7 +321,7 @@ def run(args):
                 args.topology,
                 "-f",
                 args.trajectory,
-                *gmx_index_args(args.index),
+                *gmx_index_args(index),
                 "-xvg",
                 "none",
                 "-o",
@@ -274,12 +329,13 @@ def run(args):
                 "-v",
                 str(eigenvector_path),
             ]
-            if average_structure_path is not None:
-                cmd.extend(["-av", str(average_structure_path)])
+            cmd.extend(
+                ["-av", str(average_structure_path), "-l", str(temp_path / "covar.log")]
+            )
             LOGGER.info("gmx covar started")
             run_cmd(
                 cmd,
-                input=f"{args.selection_fit_trj}\n{args.selection_cal_trj}\n",
+                input=f"{fit}\n{group}\n",
                 log="gmx covar finished",
             )
 
@@ -290,7 +346,7 @@ def run(args):
                 args.topology,
                 "-f",
                 args.trajectory,
-                *gmx_index_args(args.index),
+                *gmx_index_args(index),
                 "-v",
                 str(eigenvector_path),
                 "-proj",
@@ -307,18 +363,19 @@ def run(args):
             LOGGER.info("gmx anaeig started")
             run_cmd(
                 cmd,
-                input=f"{args.selection_fit_trj}\n{args.selection_cal_trj}\n",
+                input=f"{fit}\n{group}\n",
                 log="gmx anaeig finished",
             )
 
             pc = _load_gmx_projections(projection_path, args.n_components)
             if args.output_npz is not None:
-                _save_gmx_pca_metadata(
+                metadata = _save_gmx_pca_metadata(
                     args.output_npz,
                     pc,
                     average_structure_path,
                     eigenvector_path,
                     eigenvalue_path,
+                    indices,
                     args,
                 )
     else:
@@ -361,7 +418,7 @@ def run(args):
             trj.xyz[:, atom_indices_cal, :].reshape(trj.n_frames, -1)
         )
         if args.output_npz is not None:
-            _save_pca_metadata(
+            metadata = _save_pca_metadata(
                 args.output_npz, pc, pca_model, trj, atom_indices_cal, args
             )
         if args.output_average is not None:
@@ -372,6 +429,14 @@ def run(args):
             average_path = ensure_output_parent(args.output_average)
             md.Trajectory(ave_xyz, average_trj.topology).save(average_path)
             LOGGER.info(f"Saved average structure to {average_path}")
+    if args.output_npz is not None:
+        extra.append(str(metadata))
+    if args.output_average is not None:
+        extra.append(str(Path(args.output_average).expanduser()))
     output_path = save_npy(args.output, pc)
     LOGGER.info(f"Saved to {output_path}")
-    return {"outputs": [str(output_path)], "shape": list(pc.shape)}
+    return {
+        "outputs": [str(output_path), *extra],
+        "shape": list(pc.shape),
+        "coordinate_unit": "nm",
+    }

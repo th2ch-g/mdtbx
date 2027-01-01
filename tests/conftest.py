@@ -86,3 +86,21 @@ def trajectory_files(tmp_path_factory):
     traj.save_xtc(xtc_path)
 
     return {"pdb": pdb_path, "xtc": xtc_path, "traj": traj}
+
+
+@pytest.fixture
+def fep_tpr_parameters(monkeypatch):
+    def parameters(gmx, path):
+        index = int(path.parent.name.removeprefix("lambda_"))
+        return {
+            "integrator": "md",
+            "nsteps": "10",
+            "init-lambda-state": str(index),
+            "init-step": "0",
+            "dt": "0.1",
+            "tinit": "0",
+            "nstdhdl": "1",
+            "nstxout": "1",
+        }
+
+    monkeypatch.setattr("mdtbx.utils.fep._tpr_parameters", parameters)

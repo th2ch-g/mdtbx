@@ -8,6 +8,9 @@ import pytest
 from mdtbx.analysis import analyze_fep_rest
 
 
+pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
+
+
 def _energy(path, values):
     path.write_text(
         '@ title "Potential"\n'
@@ -124,6 +127,10 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
         directory.mkdir()
         (directory / "rest.trr").write_text("trajectory")
         (directory / "rest.tpr").write_text("tpr")
+        (directory / "rest.log").write_text(
+            f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
+            " Step Time\n 10 1.0\nFinished mdrun\n"
+        )
         windows.append({"index": index, "directory": directory.name})
     (tmp_path / "fep_manifest.json").write_text(
         json.dumps(
@@ -137,7 +144,8 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
             }
         )
     )
-    energy = _energy(tmp_path / "energy.xvg", [0, 0, 0, 0, 0])
+    energy = tmp_path / "energy.xvg"
+    energy.write_text("".join(f"{step / 10} 0\n" for step in range(11)))
     rerun_calls = []
     bar_calls = []
 

@@ -2,10 +2,12 @@ import json
 import math
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from ..logger import generate_logger
 from .proc import run_cmd
+from .gmx_log import verify_mdrun, IncompleteRunError
 
 LOGGER = generate_logger(__name__)
 
@@ -279,6 +281,62 @@ def soft_core_mdp_settings(*, coulomb):
         "sc-sigma": 0.3,
         "sc-coul": "yes" if coulomb else "no",
     }
+
+
+def _tpr_parameters(gmx, path):
+    with tempfile.TemporaryDirectory() as folder:
+        mdp = Path(folder) / "parameters.mdp"
+        run_cmd(
+            [gmx, "dump", "-s", str(path), "-om", str(mdp)], stdout=subprocess.DEVNULL
+        )
+        return dict(re.findall(r"(?m)^\s*([\w-]+)\s*=\s*(\S+)", mdp.read_text()))
+
+
+def verify_fep_window(gmx, directory, deffnm, index, *, allow_partial=False):
+    params = _tpr_parameters(gmx, directory / f"{deffnm}.tpr")
+    if int(params["init-lambda-state"]) != index:
+        raise ValueError(f"Wrong lambda state for window {index} in {directory}")
+    stderr = directory / f"{deffnm}.mdrun.log"
+    status = verify_mdrun(
+        directory / f"{deffnm}.log",
+        tpr=params,
+        stderr=stderr if stderr.is_file() else None,
+        allow_partial=allow_partial,
+    )
+    if "target_step" not in status:
+        raise ValueError(f"Expected dynamics in {directory}")
+    return {
+        "window": index,
+        "init_step": int(params["init-step"]),
+        "tinit_ps": float(params["tinit"]),
+        "dt_ps": float(params["dt"]),
+        "nstdhdl": int(params["nstdhdl"]),
+        "nstxout": int(params["nstxout"]),
+        **status,
+    }
+
+
+def verify_fep_windows(gmx, base, manifest, *, allow_partial=False):
+    statuses = [
+        verify_fep_window(
+            gmx,
+            base / window["directory"],
+            manifest["deffnm"],
+            window["index"],
+            allow_partial=allow_partial,
+        )
+        for window in manifest["windows"]
+    ]
+    interval = "nstxout" if manifest.get("workflow") == "fep-rest" else "nstdhdl"
+    for key in ("init_step", "tinit_ps", "dt_ps", interval):
+        if any(s[key] != statuses[0][key] for s in statuses[1:]):
+            raise ValueError(f"FEP windows differ in {key}")
+    ends = {status["last_step"] for status in statuses}
+    if len(ends) != 1 and not allow_partial:
+        raise IncompleteRunError(
+            f"FEP windows ended at different steps: {sorted(ends)}"
+        )
+    return statuses
 
 
 def load_fep_manifest(path):

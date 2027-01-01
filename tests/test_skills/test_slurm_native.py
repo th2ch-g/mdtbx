@@ -249,3 +249,48 @@ def test_runtime_warning_on_stderr_blocks_completion(tmp_path):
     assert (tmp_path / "eq1.gro").is_file()
     assert not (tmp_path / "eq1.outputs.sha256").exists()
     assert not (tmp_path / "eq2.tpr").exists()
+
+
+def test_native_fep_completion_and_extension(tmp_path):
+    from mdtbx.utils.fep import verify_fep_window
+    from mdtbx.utils.gmx_log import IncompleteRunError
+
+    prepare(tmp_path, False)
+    stage = tmp_path / "eq1.mdp"
+    stage.write_text(
+        stage.read_text()
+        + "free-energy = yes\nfep-lambdas = 0 1\ninit-lambda-state = 0\nnstcalcenergy = 10\nnstdhdl = 10\n"
+    )
+    run(
+        [
+            GROMACS,
+            "grompp",
+            "-c",
+            "gmx.gro",
+            "-p",
+            "gmx.top",
+            "-f",
+            "eq1.mdp",
+            "-o",
+            "fep.tpr",
+        ],
+        tmp_path,
+    )
+    command = [
+        GROMACS,
+        "mdrun",
+        "-deffnm",
+        "fep",
+        "-ntmpi",
+        "1",
+        "-ntomp",
+        "1",
+        "-nb",
+        "cpu",
+    ]
+    run(command + ["-nsteps", "100"], tmp_path)
+    with pytest.raises(IncompleteRunError, match="expected step 200, last step 100"):
+        verify_fep_window(GROMACS, tmp_path, "fep", 0)
+    run(command + ["-cpi", "fep.cpt", "-nsteps", "200"], tmp_path)
+    status = verify_fep_window(GROMACS, tmp_path, "fep", 0)
+    assert status["target_step"] == status["last_step"] == 300

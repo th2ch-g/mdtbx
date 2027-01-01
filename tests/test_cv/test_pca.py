@@ -5,6 +5,7 @@ Tests PCA with MDtraj + scikit-learn (the gmx=False path).
 """
 
 import types
+from pathlib import Path
 import shutil
 
 import numpy as np
@@ -15,7 +16,16 @@ def _mock_gmx_outputs(
     monkeypatch, eigenvector_source, eigenvalue_source, projection_source
 ):
     def fake_run(command, **_kwargs):
-        if command[1] == "covar":
+        if command[1] == "make_ndx":
+            count = sum(
+                line.startswith(("ATOM", "HETATM"))
+                for line in Path(command[3]).read_text().splitlines()
+            )
+            Path(command[-1]).write_text(
+                "[ Backbone ]\n" + " ".join(str(i + 1) for i in range(count))
+            )
+        elif command[1] == "covar":
+            assert "-l" in command and "-av" in command
             shutil.copy2(eigenvalue_source, command[command.index("-o") + 1])
             shutil.copy2(eigenvector_source, command[command.index("-v") + 1])
         elif command[1] == "anaeig":
@@ -400,3 +410,17 @@ def test_load_gmx_projections_removes_time_column(tmp_path):
     values = _load_gmx_projections(projections, n_components=2)
 
     assert values.tolist() == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_gmx_group_preserves_source_order_and_rejects_partial_matches(tmp_path):
+    from mdtbx.cv.pca import _gmx_groups, _gmx_group
+
+    index = tmp_path / "test.ndx"
+    index.write_text("[ non-Protein ]\n2 4\n[ C-alpha ]\n39 5 15\n22 32\n")
+    groups = _gmx_groups(index)
+    for name in ("c-alpha", "1"):
+        number, atoms = _gmx_group(groups, name)
+        assert number == 1
+        assert atoms.tolist() == [38, 4, 14, 21, 31]
+    with pytest.raises(ValueError, match="Unknown or ambiguous"):
+        _gmx_group(groups, "Protein")

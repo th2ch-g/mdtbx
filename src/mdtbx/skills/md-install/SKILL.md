@@ -5,8 +5,13 @@ description: Build and verify GROMACS (GPU, MPI, PLUMED, CP2K), PLUMED, FFTW, DS
 
 # Install external programs
 
-The scripts are in `install_scripts/` of the mdtbx source checkout, four levels
-above this directory (`mdtbx skill md-install --path`).
+In a source checkout, use `install_scripts/` four levels above the directory
+printed by `mdtbx skill md-install --path`. With a wheel, run the examples from
+the directory printed by the following command.
+
+```bash
+mdtbx cmd python -c 'import sysconfig, pathlib; print(pathlib.Path(sysconfig.get_path("data")) / "share/mdtbx")'
+```
 
 | purpose                                        | script                                                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -57,6 +62,19 @@ PREFIX/bin/gmx mdrun -s test.tpr -nsteps 5000 -nb gpu
 
 The log must show the GPU and a plausible ns/day. For the PLUMED build add
 `-plumed plumed.dat` and check that its output file is written.
+
+Before accepting any patched binary for HREX, run the two-rank control in
+a compute allocation. The PLUMED installer runs it during verification.
+Use a shared working directory and supply the launcher if needed.
+
+```bash
+install_skill="$(mdtbx skill md-install --path)"
+bash "$install_skill/scripts/check_hrex.sh" "$GMX_MPI" mpirun -np 2
+```
+
+All six proposals must be accepted. A locally tested 2024.3 build with
+PLUMED 2.10.0 rejected all six despite a normal exit. Verify each build.
+This control alone cannot establish that different Hamiltonians are correct.
 
 ## PLUMED
 

@@ -192,6 +192,7 @@ def add_subcmd(subparsers):
         "If not set, all sites above threshold are placed.",
     )
 
+    parser.add_argument("--sander", help="Sander executable to use with --use-sander")
     parser.add_argument(
         "--use-sander",
         action="store_true",
@@ -221,9 +222,10 @@ def _resolve_solvent_model_path(solvent_model):
     else:
         amberhome = os.environ.get("AMBERHOME")
         if not amberhome:
-            raise EnvironmentError(
-                "$AMBERHOME is not set; provide --solvent-model as a .mdl path"
-            )
+            rism = shutil.which("rism1d")
+            if not rism:
+                raise FileNotFoundError("rism1d not found on PATH")
+            amberhome = Path(rism).resolve().parents[1]
         model_path = (
             Path(amberhome) / "dat" / "rism1d" / "mdl" / f"{solvent_model}.mdl"
         ).resolve()
@@ -372,7 +374,7 @@ def _run_sander_rism(prmtop, coord, xvv_path, args, workdir):
         f.write(mdin_content)
 
     sander_cmd = [
-        "sander",
+        getattr(args, "sander", None) or "sander",
         "-O",
         "-i",
         mdin_path,
@@ -638,6 +640,13 @@ def _find_oxygen_dx(workdir, prmtop_stem, closure):
 
 def _validate_args(args):
     """Validate files and numeric options before starting external tools."""
+    if getattr(args, "sander", None) is not None:
+        if not args.use_sander:
+            raise ValueError("--sander requires --use-sander")
+        executable = shutil.which(os.path.expanduser(args.sander))
+        if not executable:
+            raise FileNotFoundError(f"Sander executable not found: {args.sander}")
+        args.sander = str(Path(executable).absolute())
     for option in ("prmtop", "coord"):
         path = Path(getattr(args, option)).expanduser()
         if not path.is_file():

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import analysis, build, cv, trajectory, utils
 from .logger import generate_logger, print_panel
+from .utils.gmx_log import IncompleteRunError
 
 LOGGER = generate_logger(__name__)
 
@@ -188,7 +189,9 @@ def cli() -> None:
             print(
                 json.dumps(
                     {
-                        "status": "error",
+                        "status": "incomplete"
+                        if isinstance(error, IncompleteRunError)
+                        else "error",
                         "command": command,
                         "type": type(error).__name__,
                         "message": message,

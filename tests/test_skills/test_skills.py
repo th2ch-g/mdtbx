@@ -122,3 +122,18 @@ def test_the_protocol_template_is_valid():
 
     protocol = check.load_protocol(SKILLS["md-plan"] / "assets" / "protocol.yaml")
     assert json.dumps(protocol)
+
+
+def test_lincs_requires_constrained_bonds():
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    facts = {
+        "mdp": {"constraint-algorithm": "Lincs", "nsteps": 0},
+        "system": {"settles": True, "bond_constraints": False},
+    }
+    names = {m["method"] for m in cite.detect(methods, [facts], {}, set())}
+    assert "LINCS constraints" not in names
+    assert "SETTLE for rigid water" in names
+    facts["system"]["bond_constraints"] = True
+    assert "LINCS constraints" in {
+        m["method"] for m in cite.detect(methods, [facts], {}, set())
+    }

@@ -18,6 +18,10 @@ include = ["mdtbx*"]
 "mdtbx" = ["skills/**/*"]
 "mdtbx.utils" = ["template_tleap.in"]
 
+[tool.setuptools.data-files]
+"share/mdtbx/install_scripts" = ["install_scripts/*.sh"]
+"share/mdtbx" = ["src/mdtbx/skills/md-install/scripts/check_hrex.sh"]
+
 [project.scripts]
 mdtbx = "mdtbx.__main__:main"
 

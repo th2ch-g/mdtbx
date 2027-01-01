@@ -5,7 +5,8 @@
 | path                                                      | meaning                                                                             |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `mdp/KEY`                                                 | value stored in the TPR, by its mdp name with hyphens (`mdp/rcoulomb`, `mdp/ref-t`) |
-| `mdp/time_ns`                                             | `nsteps × dt`                                                                       |
+| `mdp/time_ns`                                             | planned duration in the TPR, `nsteps × dt`                                          |
+| `log/time_ns`                                             | actual dynamics duration from the initial step through the last logged step         |
 | `system/atoms`, `system/charge`, `system/water`           | totals                                                                              |
 | `system/ions/NAME(CHARGE)`                                | count, for example `system/ions/Na+(+1)`                                            |
 | `system/ion_molar/.../per_box_volume`, `per_water`        | two concentration conventions                                                       |
@@ -20,6 +21,26 @@
 | `log/version`, `log/last_ps`                              | the run                                                                             |
 | `energy_times/first_ps`, `energy_times/last_ps`           | full EDR range reported by GROMACS, in ps                                           |
 | `energy/Temperature/average`                              | from `gmx energy`; `null` when the term does not exist                              |
+
+For a run length, use `log/time_ns`. The start time and initial step of a
+later segment do not count towards its duration. Legacy `run` items using
+`mdp/time_ns` check this same elapsed duration. The TPR field itself stays
+unchanged. Regenerate facts before rechecking a run.
+
+`system/restraints/atoms` counts each atom once across active harmonic and
+flat-bottom position restraints. Each group lists harmonic `force_constants`
+and the flat-bottom parameters under `flat_bottom` (geometry code, signed
+radius in nm and spring constant in kJ/mol/nm²).
+
+The TPR's infinite reaction-field permittivity appears as the string
+`"inf"`. The `system/bond_constraints` and `system/settles` flags identify
+actual constraint records. Regenerate older facts for citation detection.
+
+Write finite numeric range bounds in YAML, for example `1.0e-3` or
+`0.001`. Quote text such as `"No"` that YAML can interpret as a boolean.
+The first scheduled energy frame can follow the segment start.
+For a logged extension, check the checkpoint step plus the additional
+steps. The stored TPR duration remains the minimum required length.
 
 Averages never equal the target exactly. Give such items a criterion,
 `expected: {min: 309, max: 311}`, and have the user approve it.

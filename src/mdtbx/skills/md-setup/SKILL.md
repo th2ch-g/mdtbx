@@ -56,7 +56,10 @@ See `references/membrane.md`.
 
 ## Other needs
 
-- Buried waters: `mdtbx place_solvent` (3D-RISM)
+- For buried waters, `mdtbx place_solvent` uses rism3d.snglpnt.
+  Without AMBERHOME it locates solvent models from rism1d. For Sander
+  use `--use-sander --sander EXECUTABLE` with a working AmberTools build.
+  The conda-forge Sander can fail when printing RISM settings.
 - Distance restraints: `mdtbx gen_distres`; its result states the mdp options
   that activate them
 - Transfer coordinates between mol2 files: `mdtbx mv_crds_mol2`

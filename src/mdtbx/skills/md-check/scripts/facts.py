@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from mdtbx.utils.gmx_log import mdrun_diagnostics
+
 LIPID21 = {
     *("PA", "ST", "OL", "MY", "LAL", "AR", "DHA", "SA", "PC", "PE", "PS", "PGR"),
     *("PH-", "SPM", "CHL"),
@@ -37,6 +39,8 @@ def _number(text):
     try:
         value = float(text)
     except ValueError:
+        return text
+    if not np.isfinite(value):
         return text
     return int(value) if re.fullmatch(r"[+-]?\d+", text) else value
 
@@ -98,11 +102,25 @@ def read_restraints(dump):
             r"functype\[(\d+)\]=POSRES,.*?fcA=\(([^)]*)\)", dump
         )
     }
+    flat = {
+        int(index): (int(geometry), float(radius), float(spring))
+        for index, geometry, radius, spring in re.findall(
+            r"functype\[(\d+)\]=FBPOSRES,.*?geometry=\s*(\d+),\s*r=\s*([^,]+),\s*k=\s*(\S+)",
+            dump,
+        )
+    }
     types = {}
     for section in re.split(r"\n\s+moltype \(", dump)[1:]:
         number = int(section.partition(")")[0])
-        entries = re.findall(r"type=(\d+) \(POSRES\)\s+(\d+)", section)
-        types[number] = [(int(atom), constants[int(kind)]) for kind, atom in entries]
+        entries = []
+        for kind, mode, atom in re.findall(
+            r"type=(\d+) \((FBPOSRES|POSRES)\)\s+(\d+)", section
+        ):
+            table = flat if mode == "FBPOSRES" else constants
+            if int(kind) not in table:
+                raise ValueError(f"Cannot read {mode} parameters for type {kind}")
+            entries.append((int(atom), mode, table[int(kind)]))
+        types[number] = entries
     blocks = []
     first_atom = 0
     sizes = {
@@ -242,6 +260,8 @@ def describe_system(universe, dump):
     return {
         "atoms": len(atoms),
         "atom_identity": _atom_identity(atoms, dump),
+        "bond_constraints": bool(re.search(r"\(CONSTR(?:NC)?\)", dump)),
+        "settles": "(SETTLE)" in dump,
         "charge": round(charge, 4) + 0.0,
         "box_angstrom": [round(float(value), 3) for value in universe.dimensions],
         "volume_nm3": round(volume / 1000, 4),
@@ -284,17 +304,33 @@ def _box_factor(dimensions):
 def describe_restraints(universe, dump):
     result = {"atoms": 0, "groups": []}
     for name, count, first, entries in read_restraints(dump):
-        active = [(atom, constant) for atom, constant in entries if any(constant)]
+        harmonic = [
+            (atom, params)
+            for atom, mode, params in entries
+            if mode == "POSRES" and any(params)
+        ]
+        flat = [
+            (atom, params)
+            for atom, mode, params in entries
+            if mode == "FBPOSRES" and params[2] != 0
+        ]
+        active = sorted({first + atom for atom, _ in harmonic + flat})
         if not active:
             continue
-        atoms = universe.atoms[[first + atom for atom, _constant in active]]
+        atoms = universe.atoms[active]
         result["atoms"] += len(active) * count
         result["groups"].append(
             {
                 "molecule": name,
                 "molecules": count,
                 "atoms_per_molecule": len(active),
-                "force_constants": sorted({constant for _atom, constant in active}),
+                "force_constants": sorted({constant for _, constant in harmonic}),
+                "flat_bottom": [
+                    {"geometry": geometry, "radius_nm": radius, "k_kj_mol_nm2": spring}
+                    for geometry, radius, spring in sorted(
+                        {params for _, params in flat}
+                    )
+                ],
                 "atom_names": dict(
                     Counter(atoms.names.tolist()).most_common(MAX_LISTED)
                 ),
@@ -309,6 +345,10 @@ def describe_restraints(universe, dump):
 def describe_trajectory(universe, path):
     universe.load_new(str(path))
     times = np.array([frame.time for frame in universe.trajectory])
+    if not times.size:
+        raise ValueError(f"No trajectory frames in {path}")
+    if not np.isfinite(times).all():
+        raise ValueError(f"Non-finite frame time in {path}")
     steps = np.diff(times)
     result = {
         "atoms": len(universe.atoms),
@@ -316,12 +356,17 @@ def describe_trajectory(universe, path):
         "first_ps": round(float(times[0]), 4),
         "last_ps": round(float(times[-1]), 4),
     }
+    positive = steps[steps > 0]
     if len(steps):
-        interval = float(np.median(steps))
-        tolerance = 1e-3 * abs(interval) + 1e-6 * abs(float(times[-1]))
+        result["repeated_or_backward"] = len(steps) - len(positive)
+        result["gaps"] = 0
+    if len(positive):
+        interval = float(np.median(positive))
+        # Both a measured step and the median can be rounded at the coarsest frame precision.
+        resolution = float(np.spacing(np.float32(np.max(np.abs(times)))))
+        tolerance = min(abs(interval) / 2, 2 * resolution)
         result |= {
             "interval_ps": round(interval, 4),
-            "repeated_or_backward": int((steps <= tolerance).sum()),
             "gaps": int((steps > interval + tolerance).sum()),
         }
     return result
@@ -329,46 +374,26 @@ def describe_trajectory(universe, path):
 
 def describe_log(path, mdrun_log=None):
     text = Path(path).read_text(errors="replace")
-    # Infinite reaction-field permittivity is a valid input parameter.
-    diagnostics = [re.sub(r"(?m)^[ \t]*epsilon-rf\s*=.*$", "", text)]
-    if mdrun_log:
-        diagnostics.append(Path(mdrun_log).read_text(errors="replace"))
-    steps = re.findall(r"^\s+Step\s+Time\s*\n\s*(\d+)\s+(\S+)", text, re.MULTILINE)
-    version = re.search(r"GROMACS version:\s+(\S+)", text)
-    force = re.search(r"Maximum force\s*=\s*(\S+)", text)
+    result = mdrun_diagnostics(text, mdrun_log)
+    if "maximum_force" in result and not np.isfinite(result["maximum_force"]):
+        result["maximum_force"] = None
+    if result["last_ps"] is not None and not np.isfinite(result["last_ps"]):
+        result["last_ps"] = None
     header = text.partition("Input Parameters:")[2].partition("\n\n")[0]
     parameters = read_run_parameters(header)
-    result = {
-        "parameters": {
-            key: parameters[key]
-            for key in (
-                "integrator",
-                "tinit",
-                "init-step",
-                "dt",
-                "ld-seed",
-                "ref-t",
-                "init-lambda-state",
-            )
-            if key in parameters
-        },
-        "finished": "Finished mdrun" in text,
-        "version": version[1] if version else None,
-        "last_step": int(steps[-1][0]) if steps else None,
-        "last_ps": float(steps[-1][1]) if steps else None,
-        "lincs_warnings": max(log.count("LINCS WARNING") for log in diagnostics),
-        "constraint_failures": max(
-            log.count("constraint failure") for log in diagnostics
-        ),
-        "not_finite": any(
-            re.search(
-                r"not finite|(?:^|\s)[+-]?(?:nan|inf(?:inity)?)(?=\s|$)", log, re.I
-            )
-            for log in diagnostics
-        ),
+    result["parameters"] = {
+        key: parameters[key]
+        for key in (
+            "integrator",
+            "tinit",
+            "init-step",
+            "dt",
+            "ld-seed",
+            "ref-t",
+            "init-lambda-state",
+        )
+        if key in parameters
     }
-    if force:
-        result["maximum_force"] = float(force[1])
     return result
 
 
@@ -381,15 +406,29 @@ def describe_grompp(path):
         messages[kind.lower() + "s"].append(" ".join(body.split()))
     for failure in re.finditer(
         r"^(?:Fatal error:|Error in user input:|Inconsistency in user input:|"
-        r"Invalid command-line options|File input/output error:|"
+        r"Invalid command-line options|File input/output error:|Software inconsistency error:|"
+        r".*\b(?:SIGKILL|Killed|OUT_OF_MEMORY|oom_kill)\b|"
         r".*Command failed with exit code \d+)[^\n]*(?:\n[^\n]+)?",
         text,
         re.MULTILINE,
     ):
         messages["errors"].append(" ".join(failure[0].split()))
-    if not messages["errors"] and not re.search(
-        r"GROMACS reminds you:|This run will generate roughly|Command finished successfully\.",
+    banner = re.findall(r"(?m)GROMACS - (?:gmx[\w.-]*\s+)?([\w-]+),", text)
+    invocation = re.search(
+        r"(?m)^[ \t]*(?:\S+/)?gmx[\w.-]*[ \t]+grompp(?:[ \t]|$)", text
+    )
+    estimate = re.search(r"(?m)^This run will generate roughly .+ of data", text)
+    quiet = estimate and re.search(
+        r"(?m)^(?:Generating 1-4 interactions:|Number of degrees of freedom in T-Coupling group )",
         text,
+    )
+    if banner and banner != ["grompp"]:
+        messages["errors"].append("Expected a single grompp log")
+    elif not (banner or invocation or quiet):
+        messages["errors"].append("Missing GROMACS grompp invocation")
+    if not messages["errors"] and not (
+        estimate
+        or re.search(r"GROMACS reminds you:|Command finished successfully\.", text)
     ):
         messages["errors"].append("No indication that grompp completed")
     return {key: messages.get(key, []) for key in ("notes", "warnings", "errors")}
@@ -406,22 +445,40 @@ def describe_energy(gmx, path, terms, begin):
             process = subprocess.run(
                 command, input=f"{term}\n\n", capture_output=True, text=True
             )
+            if process.returncode:
+                if (
+                    "No energy terms selected" in process.stderr
+                    and "does not match anything" in process.stderr
+                ):
+                    result[term] = None
+                    continue
+                process.check_returncode()
+            if re.search(r"statistics are over 0 points\b", process.stdout):
+                raise ValueError(
+                    f"No energy samples for {term} in the requested interval"
+                )
             row = re.search(
                 rf"^{re.escape(term)}\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+\((.*)\)",
                 process.stdout,
                 re.MULTILINE,
             )
-            result[term] = (
-                {
-                    "average": _number(row[1]),
-                    "error": _number(row[2]),
-                    "rmsd": _number(row[3]),
-                    "drift": _number(row[4]),
-                    "unit": row[5],
-                }
-                if row
-                else None
-            )
+            if not row:
+                raise ValueError(f"Cannot read energy statistics for {term}")
+            stats = {
+                name: _number(value)
+                for name, value in zip(
+                    ("average", "error", "rmsd", "drift"), row.groups()[:4]
+                )
+            }
+            if stats["error"] == "--":
+                stats["error"] = None
+            if any(
+                not isinstance(value, (int, float))
+                for value in stats.values()
+                if value is not None
+            ):
+                raise ValueError(f"Invalid energy statistics for {term}")
+            result[term] = {**stats, "unit": row[5]}
     return result
 
 
@@ -557,11 +614,25 @@ def main():
                     facts["trajectory"] = describe_trajectory(universe, args.trajectory)
     if args.log:
         facts["log"] = describe_log(args.log, args.mdrun_log)
+        mdp = facts.get("mdp", {})
+        if (
+            "dt" in mdp
+            and facts["log"]["last_step"] is not None
+            and mdp.get("integrator") not in {"steep", "cg", "l-bfgs"}
+        ):
+            steps = facts["log"]["last_step"] - mdp.get("init-step", 0)
+            facts["log"]["time_ns"] = round(steps * mdp["dt"] / 1000, 12)
     if args.grompp_log:
         facts["grompp"] = describe_grompp(args.grompp_log)
     if args.energy:
-        facts["energy"] = describe_energy(args.gmx, args.energy, args.terms, args.begin)
         facts["energy_times"] = energy_times(args.gmx, args.energy)
+        last = facts["energy_times"]["last_ps"]
+        if args.begin is not None and (
+            not np.isfinite(args.begin)
+            or (last is not None and args.begin > last + 0.0005)
+        ):
+            raise ValueError(f"No energy samples at or after {args.begin} ps")
+        facts["energy"] = describe_energy(args.gmx, args.energy, args.terms, args.begin)
     inputs = [
         args.tpr,
         args.trajectory,
@@ -577,7 +648,7 @@ def main():
     if groups:
         facts["runner_errors"] = verify_run_files(args.tpr, groups, facts["sources"])
 
-    text = json.dumps(facts, indent=2, ensure_ascii=False)
+    text = json.dumps(facts, indent=2, ensure_ascii=False, allow_nan=False)
     if args.output:
         Path(args.output).write_text(text + "\n")
     print(text)
@@ -586,5 +657,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ValueError as error:
+        sys.exit(f"error: {error}")
     except subprocess.CalledProcessError as error:
         sys.exit(f"{error.cmd[:2]} failed: {error.stderr[-2000:]}")

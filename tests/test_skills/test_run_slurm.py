@@ -116,3 +116,28 @@ def test_slurm_rejects_a_pixi_gromacs_alias(tmp_path: Path):
 
     assert result.returncode != 0
     assert "Use installer GROMACS" in result.stderr
+
+
+def test_concurrent_run_stops_before_any_stage(tmp_path):
+    for name in ("gmx.gro", "gmx.top", "index.ndx", *(f"{s}.mdp" for s in MDP_STAGES)):
+        (tmp_path / name).touch()
+    engine = tmp_path / "unused"
+    engine.write_text("#!/usr/bin/env bash\nexit 99\n")
+    engine.chmod(0o755)
+    lock = tmp_path / ".mdtbx.lock"
+    lock.mkdir()
+    result = subprocess.run(
+        ["bash", str(RUNNER)],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        env={
+            "PATH": os.environ["PATH"],
+            "GROMACS_BIN": str(engine),
+            "SYSTEM_DIR": str(tmp_path),
+            "SLURM_JOB_ID": "1",
+        },
+    )
+    assert result.returncode and "Cannot lock" in result.stderr
+    assert lock.is_dir()
+    assert not list(tmp_path.glob("*.sha256"))

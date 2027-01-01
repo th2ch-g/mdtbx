@@ -13,8 +13,13 @@ EXTRA_HELP+="
 Put the plumed executable (plumed.sh) on PATH, or load its modulefile with
 --module. The PLUMED release must provide a patch for exactly this version."
 
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+HREX_CHECK="$repo/src/mdtbx/skills/md-install/scripts/check_hrex.sh"
+[[ -f "$HREX_CHECK" ]] || HREX_CHECK="$repo/check_hrex.sh"
+
 verify_build() {
     reports "-plumed" "$1" mdrun -h
+    check_step "Equal Hamiltonians in HREX" bash "$HREX_CHECK" "$1"
 }
 
 parse_arguments "$@"
