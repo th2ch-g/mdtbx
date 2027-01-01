@@ -4,10 +4,47 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis.analyze_rbfe import calculate
+from mdtbx.utils.fep import begin_leg_analysis, record_window, write_leg_result
+
+
+def _save_leg(path, leg, data):
+    base = path.parent / leg
+    base.mkdir()
+    windows = [{"index": i, "directory": f"lambda_{i:03d}"} for i in range(2)]
+    manifest = dict(
+        schema_version=1,
+        mode=data["mode"],
+        rbfe=data.get("rbfe"),
+        deffnm="fep",
+        windows=windows,
+        run_id=leg,
+    )
+    (base / "fep_manifest.json").write_text(json.dumps(manifest))
+    for w in windows:
+        directory = base / w["directory"]
+        directory.mkdir()
+        for suffix in ("tpr", "log", "mdrun.log", "xvg"):
+            (directory / f"fep.{suffix}").write_text(suffix)
+        record_window(manifest, directory, w["index"])
+    write_leg_result(path, data, begin_leg_analysis(base, base, manifest, path))
 
 
 @pytest.mark.parametrize(
-    "damage", ["mode", "direction", "role", "hybrid", "topology", "missing", None]
+    "damage",
+    [
+        "mode",
+        "direction",
+        "role",
+        "hybrid",
+        "topology",
+        "missing",
+        "xvg",
+        "receipt",
+        "new_run",
+        "result",
+        "record",
+        None,
+    ],
 )
 def test_transformations_must_match(tmp_path, damage):
     from mdtbx.analysis.analyze_rbfe import run
@@ -39,6 +76,7 @@ def test_transformations_must_match(tmp_path, damage):
             "mode": "transform",
             "rbfe": metadata,
             "temperature_k": 310,
+            "partial": False,
         }
         if leg == "solvent":
             if damage == "mode":
@@ -53,7 +91,19 @@ def test_transformations_must_match(tmp_path, damage):
                 metadata["topology_sha256"] = "complex"
             if damage == "missing":
                 del data["rbfe"]
-        path.write_text(json.dumps(data))
+        _save_leg(path, leg, data)
+    base = tmp_path / "complex"
+    if damage == "xvg":
+        (base / "lambda_000/fep.xvg").write_text("changed")
+    if damage == "receipt":
+        (tmp_path / "a.json.verified").unlink()
+    if damage == "new_run":
+        path = base / "fep_manifest.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"run_id": "other"}))
+    if damage == "record":
+        (base / "lambda_000/fep.run.json").write_text("{}")
+    if damage == "result":
+        args.complex.write_text(args.complex.read_text() + "\n")
     if damage:
         with pytest.raises(ValueError):
             run(args)

@@ -194,6 +194,41 @@ COORDINATE = """
    kB                             = 1000"""
 
 
+def test_dihedral_arc_does_not_test_the_unsampled_sector(tmp_path, monkeypatch):
+    rng = np.random.default_rng(10)
+    angles = [150, 160, 170, 180, -170, -160, -150]
+    paths = []
+    for angle in angles:
+        path = tmp_path / f"{angle}.xvg"
+        samples = pmf.offset(rng.normal(angle, 9.2, 2000), 0, True)
+        np.savetxt(path, np.column_stack((np.arange(2000), samples)))
+        paths.append(str(path))
+
+    def dump(command, **kwargs):
+        section = COORDINATE.format(number=0, init=command[-1], x=1)
+        section = section.replace("distance", "dihedral").replace("1000", "100")
+        return SimpleNamespace(stdout="  ref-t: 310\n" + section)
+
+    monkeypatch.setattr(pmf.subprocess, "run", dump)
+    args = ["--tpr", *map(str, angles), "--pullx", *paths, "-b", "0"]
+    failed = tmp_path / "cycle.csv"
+    assert pmf.main([*args, "--dihedral-scan", "cycle", "-o", str(failed)]) == 1
+    assert not failed.exists()
+    passed = tmp_path / "arc.csv"
+    assert pmf.main([*args, "-o", str(passed)]) == 0
+    assert passed.is_file()
+
+
+def test_dihedral_order_keeps_full_cycles_and_long_arcs():
+    setup = windows([-180, -90, 0, 90], 100)
+    assert pmf.window_order(setup, True, "auto")[1]
+    long = windows([-170, -110, -50, 10, 70], 100)
+    assert not pmf.window_order(long, True, "auto")[1]
+    assert pmf.window_order(long, True, "cycle")[1]
+    assert not pmf.window_order(windows(range(-100, 101, 20), 100), True, "auto")[1]
+    assert not pmf.window_order(long, True, "arc")[1]
+
+
 @pytest.mark.parametrize(
     "second, x, options, message",
     [

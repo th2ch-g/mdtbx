@@ -62,6 +62,28 @@ def _field(entry, name):
     return match[1] if match else None
 
 
+def _doi(value):
+    return re.sub(r"^https?://(dx\.)?doi\.org/", "", value.lower())
+
+
+def _legacy_reference(text, bibliography):
+    def normalize(value):
+        return re.sub(r"[\W_]+", "", value.casefold())
+
+    body = normalize(
+        re.sub(r"\bRATTLE Algorithms\b", "RATTLE algorithm", text, flags=re.I)
+    )
+    years = set(re.findall(r"\((\d{4})\)", text))
+    candidates = [
+        key
+        for key, entry in bibliography.items()
+        if _field(entry, "year") in years
+        and (title := _field(entry, "title"))
+        and normalize(title) in body
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def log_citations(text):
     """Return the references GROMACS asks for, as {doi: text}."""
     requests = {}
@@ -70,9 +92,9 @@ def log_citations(text):
         text,
         re.DOTALL,
     ):
-        doi = re.search(r"DOI:\s*(\S+)", block)
+        doi = re.search(r"(?:DOI:\s*|https?://(?:dx\.)?doi\.org/)(\S+)", block, re.I)
         body = " ".join(block.split())
-        requests[doi[1].lower() if doi else body] = body
+        requests[_doi(doi[1]) if doi else body] = body
     return requests
 
 
@@ -224,7 +246,7 @@ def main():
     problems = unresolved(methods, all_facts, inputs, args.used)
 
     by_doi = {
-        re.sub(r"^https?://(dx\.)?doi\.org/", "", doi.lower()): key
+        _doi(doi): key
         for key, entry in bibliography.items()
         if (doi := _field(entry, "doi"))
     }
@@ -233,14 +255,25 @@ def main():
     for path in args.log:
         requested |= log_citations(inputs[path])
         versions |= set(re.findall(r"GROMACS version:\s+(\S+)", inputs[path]))
-    for text in inputs.values():
-        versions |= {
-            f"Gaussian {item}"
-            for item in re.findall(r"Gaussian 16:\s+\S+?-G16(Rev\w\.\d+)", text)
-        }
+    revisions = {
+        revision.upper()
+        for text in inputs.values()
+        for revision in re.findall(
+            r"Gaussian 16(?:\s*:\s*\S*?-G16Rev|,\s*Revision\s+)([A-Z]\.\d+)", text, re.I
+        )
+    }
+    versions.update(f"Gaussian Rev{rev}" for rev in revisions)
     requested_keys = []
     for doi, text in requested.items():
-        if doi in by_doi:
+        if doi == text:
+            key = _legacy_reference(text, bibliography)
+            if key:
+                requested_keys.append(key)
+            else:
+                problems.append(
+                    f"cannot uniquely identify GROMACS reference without DOI: {text}"
+                )
+        elif doi in by_doi:
             requested_keys.append(by_doi[doi])
         else:
             problems.append(f"requested by GROMACS but not bundled: {text}")
@@ -248,6 +281,19 @@ def main():
     keys = list(
         dict.fromkeys([key for item in found for key in item["cite"]] + requested_keys)
     )
+    if "g16" in keys and revisions:
+        if len(revisions) > 1:
+            problems.append(
+                "multiple Gaussian 16 revisions: " + ", ".join(sorted(revisions))
+            )
+            keys.remove("g16")
+        else:
+            revision = next(iter(revisions))
+            bibliography["g16"] = re.sub(
+                r"(\{R\}evision )\{[A-Z]\}\.\d+",
+                rf"\g<1>{{{revision[0]}}}{revision[1:]}",
+                bibliography["g16"],
+            )
     if not keys:
         problems.append("no method was detected")
     lines = ["# Citations", ""]

@@ -25,11 +25,14 @@ description: Determine which papers an MD calculation must cite from its run fil
 2. Resolve everything under **To confirm** in `CITATIONS.md`. The script exits
    non-zero while any remains. Common cases: a force field the inputs do not
    name, structures from a prediction server, a starting PDB entry.
+   For GROMACS references without DOIs the script looks for a unique
+   matching title and year. Check unresolved entries against the log.
 3. For a missing paper, find its DOI, fetch the BibTeX from
    `https://doi.org/DOI` with `Accept: application/x-bibtex`, and check title and
    authors. Never write a reference from memory.
 4. Give the user the list, the evidence for each entry, and software versions
-   as read from the logs. Gaussian's own citation names its revision: correct
-   the bundled entry if the log shows another.
+   as read from the logs. Include Gaussian logs when citing Gaussian 16.
+   The script puts the detected revision in the generated BibTeX. Resolve
+   mixed revisions separately and check the software citation before use.
 
 `methods.yaml` maps methods to keys of `reference.bib`; add new methods there.

@@ -54,6 +54,10 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
   at a complete record boundary. The reported times are the first and
   last included samples. At least two samples per window must remain.
   Partial results cannot be combined with `analyze_rbfe`.
+- For RBFE keep each result JSON and its `.verified` file beside each other.
+  Keep their relative path to the manifest and the original windows intact.
+  Reanalysis of that result revokes its verification until a complete
+  analysis succeeds. Reanalyze older results before combining them.
 - `--multidir --replex 1000` needs a GROMACS with MPI and one rank per window:
   add `--mpi-launcher 'mpirun -np {ntmpi}'` or the `srun` equivalent.
 

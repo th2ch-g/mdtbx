@@ -82,6 +82,12 @@ mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
 - Keep the generated `plumed.dat`. It records the first atom's x coordinate
   in nm without bias at the `--nstdhdl` interval. An empty action list can
   stall the second exchange. Test several exchanges before production.
+  The file must remain unchanged in the calculation directory. Older
+  manifests without its checksum require the original release or a fresh
+  setup and run. Never add a checksum retrospectively.
+- Rerun energies require a matching trajectory, TPR, GROMACS build,
+  thread count, GPU offload setting and energy checksum. Use `--force`
+  after changing external libraries or wrapper settings.
 - The path removes the charges of vanishing atoms, changes van der Waals, then
   adds the charges of appearing atoms. The states in between carry a small net
   charge, and so does a scaled charged group. `grompp` warns about it. Confirm
@@ -106,3 +112,6 @@ mdtbx analyze_rbfe --complex fep_complex/bar.json --solvent fep_solvent/bar.json
 For FEP/REST, use each leg's `fep_rest_result.json` in place of `bar.json`.
 Use separate result files for the two legs at the same temperature. An
 experimental value measured as IC50 is not a Ki.
+Keep `bar.json.verified` or `fep_rest_result.json.verified` with each
+result. Combination checks both results against the current run records,
+including their sample files. Repeat a failed analysis before combining.

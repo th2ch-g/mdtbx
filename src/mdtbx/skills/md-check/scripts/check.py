@@ -289,7 +289,10 @@ def _scope(protocol, record, stage, facts, phase):
             _items_hash([stage, facts]),
             {"stage": stage, "evidence": {}, "decisions": {}},
         )
-    if phase is None and any("phase" in item for item in protocol["items"]):
+    if phase is None and (
+        any("phase" in item for item in protocol["items"])
+        or (facts.get("tpr_sha256") and not facts.get("runner_phase"))
+    ):
         raise ProtocolError("specify --phase for this protocol")
     if phase and facts.get("runner_phase", phase) != phase:
         raise ProtocolError(f"Runner stage is {facts['runner_phase']}, not {phase}")
@@ -333,7 +336,7 @@ def _record_run(record, facts, scope, passed):
         "system": identity,
         "sources": sources,
         "trajectories": trajectories,
-        "phase": facts.get("runner_phase") or scope.get("phase") or "production",
+        "phase": facts.get("runner_phase") or scope.get("phase"),
         "atoms": lookup(facts, "system/atoms"),
     }
 

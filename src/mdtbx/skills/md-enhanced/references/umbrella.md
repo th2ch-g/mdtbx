@@ -7,6 +7,10 @@
   otherwise.
 - Take starting structures from a slow pull or existing MD, one per window near
   its centre. `pull_coord1_start = no` uses `init` as the centre.
+  Compare the starting value and reference in the grompp log before mdrun.
+  Use the shortest periodic displacement for dihedrals. Stop if the start
+  is far from the centre and choose a closer frame. Starting near −20°
+  with a 155° target caused intermittent crashes on GROMACS 2025.1.
 - Units: distance in nm with k in kJ/mol/nm²; angles and dihedrals in degrees
   with k in kJ/mol/rad². PLUMED uses radians for angles.
 - Neighbouring histograms must overlap; spacing about 2·sqrt(kT/k).
@@ -66,6 +70,12 @@ Each window needs its own sample series with finite values and strictly
 increasing times, including the portion before `-b`. Repair restart overlaps
 against the checkpoints. The script rejects duplicate files and identical
 series across windows. It stops when neighbouring windows do not overlap.
+For a dihedral, `--dihedral-scan cycle` checks every neighbouring pair,
+including the wraparound. Use `--dihedral-scan arc` for an open scan whose
+unsampled sector is the unique largest gap. The default selects an arc
+when that gap exceeds 1.5 times the second largest. Check the reported
+order and `closed_cycle`. Specify `cycle` for a full but uneven ladder.
+An overlap failure leaves any existing CSV unchanged.
 Compare once with
 
 ```bash

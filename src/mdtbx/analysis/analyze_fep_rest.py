@@ -1,6 +1,10 @@
 import argparse
+import hashlib
 import json
 import math
+import re
+import shutil
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -9,11 +13,14 @@ from ..config import GAS_CONSTANT_KJ
 from ..logger import generate_logger
 from ..utils.convergence import convergence_ranges, sample_range
 from ..utils.fep import (
+    begin_leg_analysis,
     verify_fep_windows,
     KJ_TO_KCAL,
     load_fep_manifest,
     require_correct_lj_pme,
+    write_leg_result,
 )
+from ..utils.paths import fingerprint
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -135,18 +142,46 @@ def _aligned_difference(reference_path, target_path, begin, end, subsample):
     return differences
 
 
-def _rerun_energy(args, trajectory, tpr, output_dir):
+def _engine_identity(gmx):
+    path = shutil.which(gmx)
+    if not path:
+        raise FileNotFoundError(f"GROMACS executable not found: {gmx}")
+    version = run_cmd([path, "--version"], capture_output=True, text=True).stdout
+    build = version.partition("GROMACS version:")[2] or version
+    identity = {
+        "executable": fingerprint(path),
+        "build": hashlib.sha256(build.encode()).hexdigest(),
+    }
+    prefix = Path(path).resolve().parent.parent
+    digest = cache(fingerprint)
+    for folder in ("lib", "lib64"):
+        for lib in (prefix / folder).glob("libgromacs*"):
+            if re.search(r"\.(?:so(?:\.\d+)*|dylib)$", lib.name) and lib.is_file():
+                identity[f"{folder}/{lib.name}"] = digest(lib.resolve())
+    return identity
+
+
+def _rerun_energy(args, trajectory, tpr, output_dir, engine, digest=fingerprint):
     potential = output_dir / "potential.xvg"
-    if potential.is_file() and not args.force:
-        cache_time = potential.stat().st_mtime_ns
-        if all(
-            source.is_file() and source.stat().st_mtime_ns <= cache_time
-            for source in (trajectory, tpr)
-        ):
+    metadata = output_dir / "potential.json"
+    inputs = {
+        "trajectory": digest(trajectory),
+        "tpr": digest(tpr),
+        "engine": engine,
+        "ntomp": args.ntomp,
+        "gpu_offload": args.gpu_offload,
+    }
+    if not args.force and potential.is_file() and metadata.is_file():
+        try:
+            saved = json.loads(metadata.read_bytes())
+        except ValueError:
+            saved = None
+        if saved == {**inputs, "potential": fingerprint(potential)}:
             return potential
     output_dir.mkdir(parents=True, exist_ok=True)
-    potential.unlink(missing_ok=True)
+    metadata.unlink(missing_ok=True)
     partial = output_dir / "potential.partial.xvg"
+    partial.unlink(missing_ok=True)
     command = [
         args.gmx,
         "mdrun",
@@ -197,6 +232,9 @@ def _rerun_energy(args, trajectory, tpr, output_dir):
         raise FileNotFoundError(f"Potential energy output not found: {partial}")
     _parse_energy_xvg(partial)
     partial.replace(potential)
+    metadata.write_text(
+        json.dumps({**inputs, "potential": fingerprint(potential)}) + "\n"
+    )
     for trajectory_output in (output_dir / "rerun.trr", output_dir / "rerun.xtc"):
         if trajectory_output.is_file():
             trajectory_output.unlink()
@@ -367,8 +405,14 @@ def run(args):
     base, manifest = load_fep_manifest(args.path)
     if manifest.get("workflow") != "fep-rest":
         raise ValueError("Manifest is not a FEP/REST calculation")
+    output_path = (
+        Path(args.output).expanduser() if args.output else base / "fep_rest_result.json"
+    )
+    sources = begin_leg_analysis(args.path, base, manifest, output_path)
     temperature = float(manifest["physical_temperature"])
     args.gmx = args.gmx or manifest.get("gmx_executable", "gmx_mpi")
+    if "/" in str(args.gmx):
+        args.gmx = str(Path(args.gmx).expanduser().absolute())
     deffnm = manifest["deffnm"]
     windows = manifest["windows"]
     # The reruns below evaluate energies, so the same releases are excluded.
@@ -386,6 +430,8 @@ def run(args):
     allow_partial = getattr(args, "allow_partial", False)
     statuses = verify_fep_windows(args.gmx, base, manifest, allow_partial=allow_partial)
     rerun_root = base / "rerun_energy"
+    engine = _engine_identity(args.gmx)
+    digest = cache(fingerprint)
     energy_paths = {}
     for simulation in range(len(windows)):
         evaluation_states = {
@@ -399,6 +445,8 @@ def run(args):
                 trajectories[simulation],
                 tprs[evaluation],
                 rerun_root / f"sim_{simulation:03d}_eval_{evaluation:03d}",
+                engine,
+                digest,
             )
     start, stop, partial = sample_range(
         statuses,
@@ -428,9 +476,6 @@ def run(args):
         analysis_begin,
         analysis_end,
         args.subsample,
-    )
-    output_path = (
-        Path(args.output).expanduser() if args.output else base / "fep_rest_result.json"
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output = {
@@ -492,7 +537,7 @@ def run(args):
             "block_estimates": block_estimates,
             "cumulative_estimates": cumulative_estimates,
         }
-    output_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
+    write_leg_result(output_path, output, sources)
     LOGGER.info(
         "FEP/REST Delta G = %.3f +/- %.3f kJ/mol",
         delta_g,

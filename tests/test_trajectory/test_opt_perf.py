@@ -30,7 +30,8 @@ class TestOptPerfRun:
             history_output=str(tmp_path / "history.csv"),
         )
 
-    def test_run_finds_best_trial(self, tmp_path):
+    def test_run_finds_best_trial(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
         from mdtbx.trajectory.opt_perf import run
 
         script = tmp_path / "fake_mdrun.sh"
@@ -124,7 +125,8 @@ class TestOptPerfRun:
         assert best["log_path"] == str(expected_log)
         assert expected_log.exists()
 
-    def test_failed_trial_does_not_abort_remaining_trials(self, tmp_path):
+    def test_failed_trial_does_not_abort_remaining_trials(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
         from mdtbx.trajectory.opt_perf import run
 
         script = tmp_path / "sometimes_fails.sh"

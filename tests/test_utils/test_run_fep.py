@@ -1,12 +1,35 @@
 import json
+import os
+import subprocess
 from types import SimpleNamespace
 
 import pytest
 
 from mdtbx.utils import run_fep
+from mdtbx.utils.fep import hrex_input
+from mdtbx.utils.paths import fingerprint
 
 
 pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
+
+
+@pytest.fixture(autouse=True)
+def executables(tmp_path, monkeypatch):
+    for name in ("gmx", "gmx_mpi", "mpirun", "srun"):
+        (tmp_path / name).write_text("unused")
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+
+def _plumed(base):
+    file = base / "plumed.dat"
+    file.write_text(hrex_input(10))
+    return dict(
+        workflow="fep-rest",
+        plumed_file=file.name,
+        plumed_sha256=fingerprint(file),
+        plumed_stride=10,
+    )
 
 
 def _fep_setup(tmp_path, count=3):
@@ -143,14 +166,7 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     manifest_path = base / "fep_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     plumed = base / "plumed.dat"
-    plumed.write_text("p: POSITION ATOM=1 NOPBC\nPRINT ARG=p.x FILE=position.dat\n")
-    manifest.update(
-        {
-            "workflow": "fep-rest",
-            "plumed_file": str(plumed),
-            "gmx_executable": "gmx_mpi",
-        }
-    )
+    manifest.update(_plumed(base), gmx_executable="gmx_mpi")
     manifest_path.write_text(json.dumps(manifest))
     calls = []
     monkeypatch.setattr(
@@ -170,8 +186,8 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     assert "-hrex" in command
     assert command[command.index("-dlb") + 1] == "no"
 
-    plumed.write_text("  # HREX\n\n")
-    with pytest.raises(ValueError, match="active PLUMED"):
+    plumed.write_text(plumed.read_text() + "r: RESTRAINT ARG=p.x AT=1.5 KAPPA=10\n")
+    with pytest.raises(ValueError, match="PLUMED input changed"):
         run_fep.run(_args(base, multidir=True, replex=100, gmx=None))
     assert len(calls) == 2
 
@@ -180,9 +196,7 @@ def test_fep_rest_accepts_scheduler_launcher_template(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     manifest_path = base / "fep_manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    plumed = base / "plumed.dat"
-    plumed.write_text("p: POSITION ATOM=1 NOPBC\nPRINT ARG=p.x FILE=position.dat\n")
-    manifest.update({"workflow": "fep-rest", "plumed_file": str(plumed)})
+    manifest.update(_plumed(base))
     manifest_path.write_text(json.dumps(manifest))
     calls = []
     monkeypatch.setattr(
@@ -263,9 +277,7 @@ def test_hrex_control_failure_prevents_mdrun(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     path = base / "fep_manifest.json"
     data = json.loads(path.read_text())
-    plumed = base / "plumed.dat"
-    plumed.write_text("p: POSITION ATOM=1 NOPBC\n")
-    data.update(workflow="fep-rest", plumed_file=str(plumed))
+    data.update(_plumed(base))
     path.write_text(json.dumps(data))
 
     def fail(command, **kwargs):
@@ -278,9 +290,10 @@ def test_hrex_control_failure_prevents_mdrun(tmp_path, monkeypatch):
     assert not list(base.glob("lambda_*/fep.mdrun.log"))
 
 
-def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch):
-    import subprocess
-
+@pytest.mark.parametrize(
+    "failure", [subprocess.CalledProcessError(1, "mdrun"), KeyboardInterrupt()]
+)
+def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch, failure):
     base = _fep_setup(tmp_path)
     manifest = json.loads((base / "fep_manifest.json").read_text())
     for i, d in enumerate(sorted(base.glob("lambda_*"))):
@@ -290,10 +303,10 @@ def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch):
 
     def failed(command, **kwargs):
         kwargs["stderr"].write("LINCS WARNING\n")
-        raise subprocess.CalledProcessError(1, command)
+        raise failure
 
     monkeypatch.setattr(run_fep, "run_cmd", failed)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(type(failure)):
         run_fep.run(_args(base, multidir=True))
     for i, d in enumerate(sorted(base.glob("lambda_*"))):
         assert (d / "fep.mdrun.log").read_text() == f"first {i}\nLINCS WARNING\n"
@@ -313,3 +326,41 @@ def test_changed_samples_are_rejected_before_resume(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="Changed window output"):
         run_fep.run(_args(base))
+
+
+@pytest.mark.parametrize("launcher", ["missing-launcher", "mpirun"])
+@pytest.mark.parametrize("no_continue", [False, True])
+def test_failed_exec_keeps_completed_window(tmp_path, launcher, no_continue):
+    base = _fep_setup(tmp_path)
+    manifest = json.loads((base / "fep_manifest.json").read_text())
+    before = {}
+    for i, d in enumerate(sorted(base.glob("lambda_*"))):
+        (d / "fep.cpt").write_text("cpt")
+        (d / "fep.mdrun.log").write_text("previous log")
+        run_fep.record_window(manifest, d, i)
+        for path in d.iterdir():
+            before[path] = path.read_bytes()
+    with pytest.raises(OSError):
+        run_fep.run(
+            _args(
+                base,
+                multidir=True,
+                mpi_launcher=str(tmp_path / launcher),
+                no_continue=no_continue,
+            )
+        )
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+
+def test_preparation_failure_keeps_earlier_completion(tmp_path):
+    base = _fep_setup(tmp_path)
+    path = base / "fep_manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["windows"][1]["tpr_sha256"] = "different"
+    path.write_text(json.dumps(manifest))
+    first = base / "lambda_000"
+    (first / "fep.mdrun.log").write_text("saved")
+    run_fep.record_window(manifest, first, 0)
+    with pytest.raises(ValueError, match="TPR changed"):
+        run_fep.run(_args(base, multidir=True, no_continue=True))
+    assert run_fep.verify_window_record(manifest, first, 0)

@@ -75,6 +75,60 @@ def test_every_method_has_a_reference():
     assert without_doi <= {"g16", "pymol"}
 
 
+def test_gromacs_references_without_dois_and_gaussian_revision(tmp_path, monkeypatch):
+    log = tmp_path / "md.log"
+
+    def citation(body):
+        return (
+            "++++ PLEASE READ AND CITE THE FOLLOWING REFERENCE ++++\n"
+            + body
+            + "\n------ ----- --- Thank You ---\n"
+        )
+
+    log.write_text(
+        citation(
+            "U. Essmann et al.\nA smooth particle mesh Ewald method\nJ. Chem. Phys. 103 (1995) pp. 8577-8592"
+        )
+        + citation(
+            "S. Miyamoto and P. A. Kollman\nSETTLE: An Analytical Version of the SHAKE and RATTLE Algorithms for Rigid\nWater Models\nJ. Comp. Chem. 13 (1992) pp. 952-962"
+        )
+        + citation(
+            "T. Okabe et al.\nReplica-exchange {M}onte {C}arlo method for the isobaric-isothermal ensemble\nChem. Phys. Lett. 335 (2001) pp. 435-439"
+        )
+        + citation(
+            "B. Hess\nP-LINCS: A Parallel Linear Constraint Solver for molecular simulation\nJournal of Chemical Theory and Computation 4 (2008) pp. 116-122"
+        )
+        + citation(
+            "DOI: https://doi.org/10.1002/(SICI)1096-987X(199709)18:12<1463::AID-JCC4>3.0.CO;2-H"
+        )
+        + "Gaussian 16: AS64L-G16RevC.02  7-Dec-2021\n"
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["cite.py", "--log", str(log), "--used", "gaussian", "-o", str(tmp_path)],
+    )
+    assert cite.main() == 0
+    entries = cite.read_bibliography(tmp_path / "citations.bib")
+    assert {
+        "essmann1995pme",
+        "miyamoto1992settle",
+        "okabe2001replica",
+        "hess1997lincs",
+        "hess2008plincs",
+    } <= entries.keys()
+    assert "{C}.02" in entries["g16"]
+    log.write_text(
+        log.read_text()
+        + "Gaussian 16, Revision C.01,\n"
+        + citation("A smooth particle mesh Ewald method (2021)")
+    )
+    assert cite.main() == 1
+    text = (tmp_path / "CITATIONS.md").read_text()
+    assert "multiple Gaussian" in text and "without DOI" in text
+    assert "g16" not in cite.read_bibliography(tmp_path / "citations.bib")
+
+
 def test_every_command_with_a_method_is_covered():
     methods = yaml.safe_load((CITE / "methods.yaml").read_text())
     patterns = [

@@ -10,8 +10,16 @@ mdtbx cmd packmol-memgen --pdb system.pdb --preoriented \
     --keepligs --notprotonate --movebadrandom --short_penalty --nloop 40 --parametrize
 ```
 
-- `mdtbx cmd` runs the installed Packmol-Memgen unchanged. Check its log
-  for packing and postprocessing failures even when the command exits zero.
+- `mdtbx cmd` runs the installed Packmol-Memgen unchanged, then checks
+  its logs for incomplete packing and failed lipid piercing checks.
+  These diagnostics return exit 3 even if Packmol-Memgen returned zero.
+  When an existing packed PDB is reused, the previous packing log is
+  checked again. Keep the matching log with the PDB. If the log is
+  missing, verify the packing separately before proceeding.
+  Read the logs for other packing and postprocessing failures.
+  Inspect `packmol.log` for `ENDED WITHOUT PERFECT PACKING`. This means the
+  packing targets were missed. Inspect the reported violations and the
+  shortest contacts across periodic boundaries before accepting a structure.
   Inspect sterol clashes and lipid penetration through rings. Stop on
   `Lipid piercing finder failed` or `Lipid piercing removal failed`.
   Compare the packed sterol names with those checked by the installed

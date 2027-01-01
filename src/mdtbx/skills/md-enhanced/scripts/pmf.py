@@ -230,6 +230,26 @@ def profile(samples, windows, edges, *, angular, periodic, jacobian=False):
     return centers, energy - energy[lowest], error, overlap, counts
 
 
+def window_order(windows, periodic, scan):
+    def center(i):
+        value = windows[i]["center"]
+        return offset(value, 0, True) if periodic else value
+
+    order = sorted(range(len(windows)), key=lambda i: (center(i), windows[i]["k"]))
+    if not periodic:
+        return order, False
+    angles = [center(i) for i in order]
+    gaps = np.diff([*angles, angles[0] + 360])
+    cut = int(np.argmax(gaps))
+    if scan == "arc" or (
+        scan == "auto" and gaps[cut] > 1.5 * np.partition(gaps, -2)[-2]
+    ):
+        if np.count_nonzero(gaps == gaps[cut]) > 1:
+            raise ValueError("Cannot determine the open arc from tied largest gaps")
+        return order[cut + 1 :] + order[: cut + 1], False
+    return order, True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tpr", nargs="+", required=True, help="one per window")
@@ -240,6 +260,12 @@ def main(argv=None):
     parser.add_argument("-b", "--begin", type=float, required=True, help="ps")
     parser.add_argument("--coordinate", type=int, default=1, help="pull coordinate")
     parser.add_argument("--bins", type=int, default=50)
+    parser.add_argument(
+        "--dihedral-scan",
+        choices=("auto", "arc", "cycle"),
+        default="auto",
+        help="Auto checks an arc if the largest gap exceeds 1.5 times the next largest",
+    )
     parser.add_argument(
         "--jacobian", action="store_true", help="add 2kT ln r to a distance profile"
     )
@@ -293,12 +319,12 @@ def main(argv=None):
         parser.error("--jacobian applies to a distance")
     if args.jacobian and windows[0]["dim"] != ["1", "1", "1"]:
         parser.error("--jacobian needs a distance in three dimensions (dim = Y Y Y)")
-    order = sorted(
-        range(len(windows)), key=lambda i: (windows[i]["center"], windows[i]["k"])
-    )
+    periodic = geometry == "dihedral"
+    if not periodic and args.dihedral_scan != "auto":
+        parser.error("--dihedral-scan requires a dihedral coordinate")
+    order, cycle = window_order(windows, periodic, args.dihedral_scan)
     windows = [windows[index] for index in order]
     samples = [samples[index] for index in order]
-    periodic = geometry == "dihedral"
     everything = np.concatenate(samples)
     limits = (-180, 180) if periodic else (everything.min(), everything.max())
     edges = np.linspace(*limits, args.bins + 1)
@@ -312,9 +338,15 @@ def main(argv=None):
         jacobian=args.jacobian,
     )
     neighbours = np.diag(overlap, 1)
-    centres = [window["center"] for window in windows]
-    if periodic and centres[0] + 360 - centres[-1] <= 1.5 * np.diff(centres).max():
+    if cycle:
         neighbours = np.append(neighbours, overlap[-1, 0])
+    if not np.isfinite(neighbours).all() or np.any(neighbours < MINIMUM_OVERLAP):
+        print(
+            "Neighbouring windows share too few independent samples: "
+            f"{neighbours.tolist()}. Check the scan range, add windows or time.",
+            file=sys.stderr,
+        )
+        return 1
     unit = "degree" if geometry in ANGULAR else "nm"
     with open(args.output, "w", newline="") as handle:
         writer = csv.writer(handle)
@@ -325,6 +357,7 @@ def main(argv=None):
             {
                 "output": args.output,
                 "windows": windows,
+                "closed_cycle": cycle,
                 "other_biased_coordinates": others,
                 "independent_samples": counts.tolist(),
                 "neighbour_overlap": [round(float(value), 4) for value in neighbours],
@@ -333,13 +366,6 @@ def main(argv=None):
             indent=2,
         )
     )
-    if np.any(neighbours < MINIMUM_OVERLAP):
-        print(
-            "Neighbouring windows share too few independent samples; "
-            "add windows or time",
-            file=sys.stderr,
-        )
-        return 1
     return 0
 
 

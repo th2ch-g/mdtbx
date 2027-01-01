@@ -121,6 +121,17 @@ msgstr ""
 "を実行すると、最適化した3段階のladderを再利用できます。電荷とvdWの段階の境界は固定されます。 ``analyze_fep_rest`` "
 "も ``--convergence-blocks`` に対応し、保存済みのHamiltonian間energyを全ての推定に再利用します。"
 
+msgid ""
+"Keep the original ``plumed.dat`` with the manifest. FEP/REST checks its "
+"contents before launching, resuming and analyzing runs. Older manifests "
+"without a PLUMED checksum require their original release or a fresh run. "
+"Energy reuse requires matching trajectory, TPR, engine, execution options "
+"and energy checksums."
+msgstr ""
+"生成時の ``plumed.dat`` をマニフェストとともに保管してください。FEP/REST は実行・再開・解析の前にその内容を照合します。"
+"PLUMED のチェックサムを含まない旧形式の場合は、元のバージョンを使うか、新たに計算してください。"
+"軌道、TPR、実行環境、実行オプションとエネルギーのチェックサムが一致する場合に限り、エネルギーを再利用します。"
+
 #: ../../workflows/free_energy.rst:77
 msgid ""
 "The physical temperature is taken from the MDP. Setup stops when a "
@@ -161,6 +172,15 @@ msgstr ""
 "原子の順序を保った両端の構造とGAFF2のtopologyを用意し、 ``pmx_ligand_hybrid`` でPMXのsingle-"
 "topology ligandを作ります。次に ``assemble_hybrid_system`` "
 "で、complex系とsolvent系の元のligandをこのhybridに置き換えます。"
+
+msgid ""
+"Keep each leg's ``.json.verified`` file next to its JSON result and preserve "
+"the relative path to the manifest. Combination verifies the result and "
+"current window files. Reanalyze older legs and any leg whose analysis "
+"failed or returned a partial result before combining."
+msgstr ""
+"各脚の ``.json.verified`` は結果 JSON と同じディレクトリに置き、マニフェストへの相対パスを維持してください。"
+"統合時に結果と各窓の最新ファイルを照合します。旧形式の結果、解析に失敗した脚、部分結果しか得られなかった脚は統合前に再解析してください。"
 
 #: ../../workflows/free_energy.rst:99
 msgid ""

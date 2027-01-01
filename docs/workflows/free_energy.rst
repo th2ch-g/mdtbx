@@ -79,6 +79,12 @@ The charge/vdW phase boundaries remain fixed. ``analyze_fep_rest`` accepts the
 same ``--convergence-blocks`` option and reuses cached cross-Hamiltonian
 energies for every estimate.
 
+Keep the original ``plumed.dat`` with the manifest. FEP/REST checks its
+contents before launching, resuming and analyzing runs. Older manifests
+without a PLUMED checksum require their original release or a fresh run.
+Energy reuse requires matching trajectory, TPR, engine, execution options
+and energy checksums.
+
 The physical temperature is taken from the MDP. Setup stops when a constrained
 bond changes its length between the states, because the reruns of the analysis
 would be refused; ``--unify-constraint-lengths`` keeps the state-A length.
@@ -105,6 +111,11 @@ Pass ``--rbfe-leg complex`` and ``--rbfe-leg solvent`` to the corresponding
 ``setup_fep --mode transform`` or ``setup_fep_rest`` calls. Keep the PMX assembly
 manifest with the topology or supply ``--ligand-a`` and ``--ligand-b`` explicitly.
 Both results must describe the same ordered ligand pair.
+
+Keep each leg's ``.json.verified`` file next to its JSON result and preserve
+the relative path to the manifest. Combination verifies the result and
+current window files. Reanalyze older legs and any leg whose analysis
+failed or returned a partial result before combining.
 
 Equilibrate both end states with ``equilibrate_fep``. Use
 ``setup_fep_rest``, ``run_fep``, and ``analyze_fep_rest`` independently for

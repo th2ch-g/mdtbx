@@ -660,6 +660,16 @@ def test_analysis_requires_a_current_verified_run(tmp_path):
     assert verify() == 1
 
 
+def test_unscoped_protocol_does_not_promote_an_external_run():
+    facts = {"tpr_sha256": "external", "mdp": {"integrator": "md"}}
+    with pytest.raises(check.ProtocolError, match="--phase"):
+        check.evaluate({"items": []}, {}, "run", facts)
+    record = {}
+    scope = check._scope({"items": []}, record, "run", facts, "equilibration")
+    check._record_run(record, facts, scope, True)
+    assert record["verified_runs"]["external"]["phase"] == "equilibration"
+
+
 def test_run_diagnostics_detect_mixed_stages_and_preprocessing_failure(tmp_path):
     log = tmp_path / "eq1.log"
     log.write_text(
@@ -734,6 +744,22 @@ def test_runner_file_membership_and_integrity(tmp_path):
         )
 
     assert errors(edr) == []
+    args = SimpleNamespace(
+        tpr=tpr, grompp_log=grompp, log=None, trajectory=None, energy=None
+    )
+    groups = facts_module.runner_inputs(args)
+    assert list(groups) == ["prepared"]
+    assert (
+        facts_module.verify_run_files(tpr, groups, facts_module._sources([tpr, grompp]))
+        == []
+    )
+    args.grompp_log = tmp_path / "eq2.grompp.log"
+    args.grompp_log.write_bytes(grompp.read_bytes())
+    assert facts_module.verify_run_files(
+        tpr,
+        facts_module.runner_inputs(args),
+        facts_module._sources([tpr, args.grompp_log]),
+    )
     assert errors(other)
     assert not errors(edr, xtc)
     xtc.write_bytes(b"changed")

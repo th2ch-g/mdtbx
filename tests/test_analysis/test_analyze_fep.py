@@ -94,6 +94,27 @@ def test_parse_total_accepts_gromacs_bar_table():
     assert analyze_fep._parse_total(stdout) == (1.25, 0.2)
 
 
+def test_failed_reanalysis_revokes_combination(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+    manifest = base / "fep_manifest.json"
+    manifest.write_text(
+        json.dumps(
+            json.loads(manifest.read_text())
+            | {"run_id": "one", "rbfe": {"leg": "complex"}}
+        )
+    )
+    _record(base)
+    args = _args(base, temperature=310.0, output_prefix=str(tmp_path / "result.v1"))
+    monkeypatch.setattr(analyze_fep, "_bar_estimate", lambda *a: (1.0, 0.1, ""))
+    analyze_fep.run(args)
+    receipt = tmp_path / "result.v1.json.verified"
+    assert receipt.is_file()
+    (base / "lambda_000/fep.xvg").write_text("changed")
+    with pytest.raises(ValueError, match="Changed window output"):
+        analyze_fep.run(args)
+    assert not receipt.exists()
+
+
 def test_run_executes_bar_and_writes_machine_readable_result(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     captured = {}

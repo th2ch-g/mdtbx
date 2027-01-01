@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -16,6 +17,29 @@ LOGGER = generate_logger(__name__)
 FEP_MANIFEST = "fep_manifest.json"
 FEP_SCHEMA_VERSION = 1
 KJ_TO_KCAL = 1.0 / 4.184
+
+
+def hrex_input(stride):
+    return (
+        "p: POSITION ATOM=1 NOPBC\n"
+        f"PRINT ARG=p.x STRIDE={stride} FILE=hrex-position.dat\n"
+    )
+
+
+def verify_plumed(base, manifest):
+    path = base.resolve() / "plumed.dat"
+    if manifest.get("plumed_file") != path.name or not manifest.get("plumed_sha256"):
+        raise ValueError(
+            "Unverified PLUMED input. Repeat setup_fep_rest in a new directory"
+        )
+    if path.is_symlink() or fingerprint(path) != manifest["plumed_sha256"]:
+        raise ValueError(f"PLUMED input changed since setup: {path}")
+    stride = manifest.get("plumed_stride")
+    if type(stride) is not int or stride <= 0 or path.read_text() != hrex_input(stride):
+        raise ValueError(
+            f"Expected the unbiased PLUMED monitor from setup_fep_rest: {path}"
+        )
+    return path
 
 
 def add_rbfe_args(parser):
@@ -340,6 +364,8 @@ def _tpr_parameters(gmx, path):
 
 
 def _window_inputs(manifest, directory, index):
+    if manifest.get("workflow") == "fep-rest":
+        verify_plumed(directory.parent, manifest)
     tpr = directory / (manifest["deffnm"] + ".tpr")
     digest = fingerprint(tpr)
     expected = manifest["windows"][index].get("tpr_sha256")
@@ -486,3 +512,59 @@ def load_fep_manifest(path):
                 f"FEP manifest contains an invalid window at index {index}"
             )
     return manifest_path.parent, data
+
+
+def _leg_sources(base, manifest):
+    if not manifest.get("run_id"):
+        raise ValueError("Missing RBFE run ID. Repeat setup in a new directory")
+    name = manifest["deffnm"] + ".run.json"
+    return {
+        "run_id": manifest["run_id"],
+        "records": [
+            fingerprint(base / window["directory"] / name)
+            for window in manifest["windows"]
+        ],
+    }
+
+
+def _verification_path(result):
+    return result.with_name(result.name + ".verified")
+
+
+def begin_leg_analysis(path, base, manifest, result):
+    if not manifest.get("rbfe"):
+        return None
+    _verification_path(result).unlink(missing_ok=True)
+    source = Path(path).expanduser()
+    if source.is_dir():
+        source /= FEP_MANIFEST
+    return {
+        "manifest": os.path.relpath(source.resolve(), result.resolve().parent),
+        **_leg_sources(base, manifest),
+    }
+
+
+def write_leg_result(path, output, sources):
+    text = json.dumps(output, indent=2, allow_nan=False) + "\n"
+    path.write_text(text)
+    if sources and not output["partial"]:
+        record = {**sources, "result": hashlib.sha256(text.encode()).hexdigest()}
+        _verification_path(path).write_text(json.dumps(record, indent=2) + "\n")
+
+
+def verify_leg_result(path, result):
+    verification = _verification_path(path)
+    if not verification.is_file():
+        raise ValueError(f"Unverified RBFE result. Reanalyze the leg: {path}")
+    record = json.loads(verification.read_text())
+    if record.get("result") != fingerprint(path):
+        raise ValueError(f"Changed RBFE result: {path}")
+    base, manifest = load_fep_manifest(path.parent / record["manifest"])
+    if (
+        manifest.get("rbfe") != result["rbfe"]
+        or manifest.get("mode") != result["mode"]
+        or any(record.get(k) != v for k, v in _leg_sources(base, manifest).items())
+    ):
+        raise ValueError(f"Stale RBFE result. Reanalyze the leg: {path}")
+    for window in manifest["windows"]:
+        verify_window_record(manifest, base / window["directory"], window["index"])

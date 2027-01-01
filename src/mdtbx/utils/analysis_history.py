@@ -55,6 +55,65 @@ def record_pacs(history, args, cycles, reference, topology, trajectory):
     )
 
 
+def _times(path):
+    import numpy as np
+    from MDAnalysis.coordinates.core import reader
+
+    with reader(str(path)) as frames:
+        times = np.fromiter((frame.time for frame in frames), dtype=float)
+    if not times.size or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+        raise ValueError(f"Expected strictly increasing finite times in {path}")
+    return times
+
+
+def _joined_times(command, inputs, selections):
+    import numpy as np
+
+    if {"-b", "-e", "-dt"} & set(command):
+        raise ValueError("Join full segments first and select frames with trjconv")
+    parts = [_times(path) for path in inputs]
+    if "-settime" in command:
+        if len(selections) != len(parts):
+            raise ValueError("Pipe one -settime answer per segment")
+        unit = _inputs(command, "-tu")[0] if "-tu" in command else "ps"
+        factors = {"fs": 0.001, "ps": 1, "ns": 1e3, "us": 1e6, "ms": 1e9, "s": 1e12}
+        if unit not in factors:
+            raise ValueError(f"Unsupported trjcat time unit: {unit}")
+        shift = end = 0.0
+        for times, answer in zip(parts, selections, strict=True):
+            if answer.lower() != "l":
+                start = end if answer.lower() == "c" else float(answer) * factors[unit]
+                if not np.isfinite(start):
+                    raise ValueError("Expected a finite trjcat start time")
+                shift = start - times[0]
+            times += shift
+            end = times[-1]
+    elif "-nosort" not in command:
+        parts.sort(key=lambda times: times[0])
+    retained = [parts[0]]
+    for previous, times in zip(parts, parts[1:]):
+        start, last = np.float32(times[0]), np.float32(previous[-1])
+        if start < last or (start == last and min(len(previous), len(times)) == 1):
+            raise ValueError(
+                "Overlapping trjcat segments would discard frames. Check -settime"
+            )
+        retained.append(times[1:] if start == last else times)
+    return np.concatenate(retained)
+
+
+def _check_join(expected, output):
+    import numpy as np
+
+    actual = _times(output)
+    if actual.shape != expected.shape or not np.allclose(
+        actual, expected, rtol=0, atol=np.abs(np.spacing(expected.astype(np.float32)))
+    ):
+        raise ValueError(
+            f"Joined trajectory does not retain the input frame times: {output}"
+        )
+    return {"frames": len(actual), "first_ps": actual[0], "last_ps": actual[-1]}
+
+
 @contextmanager
 def record_analysis(history, command):
     if not history:
@@ -102,7 +161,11 @@ def record_analysis(history, command):
         step["group_number"] = number
         if all(i == atom for i, atom in enumerate(atoms)):
             step["ordered_count"] = len(atoms)
+    if tool == "trjcat":
+        expected = _joined_times(command, inputs, step["selections"])
     yield options
+    if tool == "trjcat":
+        step["join"] = _check_join(expected, output)
     step["output"] = fingerprint(output)
     _append_step(path, step)
 
@@ -123,6 +186,10 @@ def _trace(facts, runs):
             trajectories.setdefault(digest, (set(), None))[0].add(key)
     for step in facts.get("history", []):
         tool = step["command"][1]
+        if tool == "trjcat" and not step.get("join"):
+            raise ValueError(
+                "Recreate the recorded trjcat join with frame-time verification"
+            )
         inputs = [trajectories.get(digest) for digest in step["trajectories"]]
         ref = topologies.get(step["tpr"])
         groups = step["selections"]

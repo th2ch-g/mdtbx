@@ -44,7 +44,9 @@ this directory (`mdtbx skill md-check --path`).
    Keep the runner's prepared and output checksum files next to the TPR.
    When given a runner TPR and log, the script also reads the matching
    preprocessing and captured mdrun logs. Missing or mismatched records
-   stop verification. Without runner records,
+   stop verification. A setup check in a runner directory checks the TPR
+   and supplied preprocessing log against the preparation record.
+   Without runner records,
    matching parameters and times alone cannot prove file identity.
 
    The `system` and `mdp` facts describe the TPR. For anything not covered,
@@ -74,6 +76,9 @@ this directory (`mdtbx skill md-check --path`).
    For `mini` use `--phase minimization`, for `eq1` through `eq6` use
    `--phase equilibration`, and for each production segment use
    `--phase production`. Fixed checks run in every phase.
+   An external run with a TPR always needs an explicit phase, even if
+   the protocol has no phase-specific items. Recheck older external runs
+   with their actual phase before using them as analysis parents.
    If the protocol has setup items, pass setup first. A successful setup
    records the system identity and source fingerprints. Each run must match
    a verified system. A failed setup check revokes that system's previous

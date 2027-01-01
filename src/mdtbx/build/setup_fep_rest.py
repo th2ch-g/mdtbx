@@ -12,6 +12,7 @@ from ..utils.fep import (
     add_rbfe_args,
     rbfe_metadata,
     format_lambdas,
+    hrex_input,
     render_fep_mdp,
     require_correct_lj_pme,
     uses_lj_pme,
@@ -385,10 +386,7 @@ def run(args):
     )
     plumed_file = outdir / "plumed.dat"
     # An empty action list can stall patched GROMACS at the second exchange.
-    plumed_file.write_text(
-        "p: POSITION ATOM=1 NOPBC\n"
-        f"PRINT ARG=p.x STRIDE={args.nstdhdl} FILE=hrex-position.dat\n"
-    )
+    plumed_file.write_text(hrex_input(args.nstdhdl))
 
     fep_values = format_lambdas(schedule["fep"])
     vdw_values = format_lambdas(schedule["vdw"])
@@ -493,7 +491,9 @@ def run(args):
         "hot_atom_indices": [index + 1 for index in hot],
         "lambda_components": schedule,
         "schedule_source": str(schedule_source) if schedule_source else None,
-        "plumed_file": str(plumed_file),
+        "plumed_file": plumed_file.name,
+        "plumed_sha256": fingerprint(plumed_file),
+        "plumed_stride": args.nstdhdl,
         "plumed_executable": args.plumed,
         "gmx_executable": args.gmx,
         "lj_pme": uses_lj_pme(base_text),

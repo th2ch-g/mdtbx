@@ -33,6 +33,11 @@ use an analysis-only protocol and report the unverified parentage.
    The joined duration must equal the sum of the segments. Check
    `trajectory/first_ps` and set `trajectory/last_ps` to the starting
    time plus that duration.
+   Recorded joins verify the complete sequence of frame times. Only one
+   shared boundary frame is allowed. For `-settime`, pipe one answer per
+   segment. For example, `printf '0\nc\n'` starts the second segment at
+   the end of the first. Apply time filters afterwards with `trjconv`.
+   Recreate earlier joins that lack the frame-time check.
 
    PaCS-MD cycles restart their clocks. Use
    `mdtbx pacs_trjcat --record-analysis history.json` with a verified

@@ -10,6 +10,7 @@ from .fep import (
     record_window,
     require_correct_lj_pme,
     verify_fep_window,
+    verify_plumed,
     verify_window_record,
 )
 from .proc import run_cmd
@@ -178,6 +179,8 @@ def _mpi_prefix(args, *, is_fep_rest, window_count, multidir):
     prefix = shlex.split(command)
     if not prefix:
         raise ValueError("--mpi-launcher must not be empty")
+    if "/" in prefix[0]:
+        prefix[0] = str(Path(prefix[0]).expanduser().absolute())
     return prefix
 
 
@@ -191,6 +194,9 @@ def _check_hrex(args, gmx):
 
 
 def _run_windows(command, selected, manifest, gmx, cwd=None):
+    for binary in (command[0], gmx):
+        if not shutil.which(binary):
+            raise FileNotFoundError(f"Executable not found: {binary}")
     deffnm = manifest["deffnm"]
     stderr = selected[0][1] / f"{deffnm}.mdrun.log"
     continuing = "-cpi" in command
@@ -206,10 +212,16 @@ def _run_windows(command, selected, manifest, gmx, cwd=None):
                     target.read_bytes()
                 ):
                     shutil.copyfile(stderr, target)
-    for index, directory in selected:
-        record_window(manifest, directory, index, pending=True)
+    records = [directory / f"{deffnm}.run.json" for _, directory in selected]
+    if not continuing or not stderr.exists():
+        records.append(stderr)
+    previous = {p: p.read_bytes() if p.exists() else None for p in records}
     mode = "a" if continuing else "w"
+    start = None
+    launched = False
     try:
+        for index, directory in selected:
+            record_window(manifest, directory, index, pending=True)
         with stderr.open(mode) as stream:
             start = stream.tell()
             if start:
@@ -217,18 +229,31 @@ def _run_windows(command, selected, manifest, gmx, cwd=None):
                 stream.flush()
             try:
                 run_cmd(command, cwd=cwd, stderr=stream)
-            finally:
-                stream.flush()
-                for _, directory in selected[1:]:
-                    with (
-                        stderr.open("rb") as source,
-                        (directory / stderr.name).open(mode + "b") as target,
-                    ):
-                        source.seek(start)
-                        shutil.copyfileobj(source, target)
-    except subprocess.CalledProcessError:
-        LOGGER.error("See %s for mdrun diagnostics", stderr)
+                launched = True
+            except (subprocess.CalledProcessError, KeyboardInterrupt):
+                launched = True
+                LOGGER.error("See %s for mdrun diagnostics", stderr)
+                raise
+    except (OSError, ValueError):
+        if not launched:
+            for path, data in previous.items():
+                if data is None:
+                    path.unlink(missing_ok=True)
+                elif not path.exists() or path.read_bytes() != data:
+                    path.write_bytes(data)
+            if start and continuing:
+                with stderr.open("r+b") as stream:
+                    stream.truncate(start)
         raise
+    finally:
+        if launched:
+            for _, directory in selected[1:]:
+                with (
+                    stderr.open("rb") as source,
+                    (directory / stderr.name).open(mode + "b") as target,
+                ):
+                    source.seek(start)
+                    shutil.copyfileobj(source, target)
     for index, directory in selected:
         record_window(manifest, directory, index)
     progress = []
@@ -306,17 +331,7 @@ def run(args):
         if args.replex:
             command.extend(["-replex", str(args.replex)])
         if is_fep_rest:
-            plumed_file = Path(manifest["plumed_file"]).expanduser().resolve()
-            if not plumed_file.is_file():
-                raise FileNotFoundError(f"PLUMED input not found: {plumed_file}")
-            if not any(
-                line.partition("#")[0].strip()
-                for line in plumed_file.read_text().splitlines()
-            ):
-                raise ValueError(
-                    "FEP/REST needs an active PLUMED input for repeated exchanges. "
-                    "Use the unbiased POSITION and PRINT actions in md-enhanced."
-                )
+            plumed_file = verify_plumed(base, manifest)
             _check_hrex(args, gmx)
             command.extend(["-plumed", str(plumed_file), "-hrex", "-dlb", "no"])
         progress = _run_windows(command, selected, manifest, gmx)

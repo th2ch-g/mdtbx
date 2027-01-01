@@ -12,6 +12,11 @@ or ``mdtbx pacs_trjcat --record-analysis history.json``. Supply
 ``--history history.json`` to ``facts.py`` with the final TPR and trajectory.
 See ``mdtbx skill md-analyze`` for the complete sequence.
 
+Specify ``--phase`` when checking external runs. Recorded ``trjcat`` joins
+check input and output frame times, allowing a single shared boundary
+frame. Use ``-settime`` for segments whose clocks restart. Apply time
+filters later with ``trjconv``.
+
 .. code-block:: console
 
    $ pixi run mdtbx cmd gmx trjconv -s prd1.tpr -f prd.xtc -pbc mol -center -o whole.xtc

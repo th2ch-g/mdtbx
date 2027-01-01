@@ -513,6 +513,8 @@ def runner_inputs(args):
     ):
         return None
     groups = {"prepared": {"tpr": args.tpr}, "outputs": {}}
+    if args.grompp_log:
+        groups["prepared"]["grompp.log"] = args.grompp_log
     if args.log:
         groups["outputs"]["log"] = args.log
         for attr, suffix, key in (
@@ -532,7 +534,9 @@ def runner_inputs(args):
             or trajectory.with_suffix(".outputs.sha256").exists()
         ):
             groups["outputs"][trajectory.suffix.lstrip(".")] = args.trajectory
-    return groups if groups["outputs"] else None
+    if not groups["outputs"]:
+        del groups["outputs"]
+    return groups
 
 
 def verify_run_files(tpr, groups, sources):

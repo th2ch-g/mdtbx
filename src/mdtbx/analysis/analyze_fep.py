@@ -1,5 +1,4 @@
 import argparse
-import json
 import math
 import re
 import subprocess
@@ -7,7 +6,13 @@ import tempfile
 from pathlib import Path
 
 from ..logger import generate_logger
-from ..utils.fep import verify_fep_windows, KJ_TO_KCAL, load_fep_manifest
+from ..utils.fep import (
+    KJ_TO_KCAL,
+    begin_leg_analysis,
+    load_fep_manifest,
+    verify_fep_windows,
+    write_leg_result,
+)
 from ..utils.convergence import convergence_ranges, sample_range
 from ..utils.proc import run_cmd
 
@@ -168,6 +173,11 @@ def run(args):
         raise ValueError(
             "FEP/REST replicas differ in more than lambda; use analyze_fep_rest"
         )
+    prefix = (
+        Path(args.output_prefix).expanduser() if args.output_prefix else base / "bar"
+    )
+    json_path = _prefixed_path(prefix, ".json")
+    sources = begin_leg_analysis(args.path, base, manifest, json_path)
     deffnm = manifest["deffnm"]
     gmx = args.gmx or manifest.get("gmx_executable", "gmx")
     dhdl_files = [
@@ -209,12 +219,8 @@ def run(args):
     analysis_begin = ranges["effective_begin_ps"] if ranges else start
     analysis_end = ranges["effective_end_ps"] if ranges else stop
 
-    prefix = (
-        Path(args.output_prefix).expanduser() if args.output_prefix else base / "bar"
-    )
     prefix.parent.mkdir(parents=True, exist_ok=True)
     log_path = _prefixed_path(prefix, ".log")
-    json_path = _prefixed_path(prefix, ".json")
 
     delta_g, uncertainty, log_text = _bar_estimate(
         gmx,
@@ -284,7 +290,7 @@ def run(args):
             "block_estimates": block_estimates,
             "cumulative_estimates": cumulative_estimates,
         }
-    json_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
+    write_leg_result(json_path, output, sources)
     LOGGER.info(
         "Delta G = %.3f +/- %.3f kJ/mol (%.3f +/- %.3f kcal/mol)",
         delta_g,

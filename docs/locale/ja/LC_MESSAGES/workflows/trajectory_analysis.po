@@ -33,6 +33,15 @@ msgstr ""
 "全体の手引きは ``mdtbx skill md-analyze`` "
 "です。距離、RMSD、contactなどは、環境に含まれるGROMACS、MDTraj、MDAnalysisで計算します。周期境界、fit、単位、収束の扱いはskillで説明しています。"
 
+msgid ""
+"Specify ``--phase`` when checking external runs. Recorded ``trjcat`` joins "
+"check input and output frame times, allowing a single shared boundary "
+"frame. Use ``-settime`` for segments whose clocks restart. Apply time "
+"filters later with ``trjconv``."
+msgstr ""
+"外部で実行した計算の検証には ``--phase`` を指定してください。履歴を記録する ``trjcat`` は入出力の各フレームの時刻を照合し、境界の1フレームだけ重複を許します。"
+"各区間で時刻がリセットされる場合は ``-settime`` を使い、時間範囲の指定や間引きは結合後に ``trjconv`` で行ってください。"
+
 #: ../../workflows/trajectory_analysis.rst:15
 msgid "Commands"
 msgstr "command"

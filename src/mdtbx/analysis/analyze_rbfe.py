@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..config import GAS_CONSTANT_KJ
 from ..logger import generate_logger
+from ..utils.fep import verify_leg_result
 
 LOGGER = generate_logger(__name__)
 
@@ -134,6 +135,8 @@ def run(args):
         "topology_sha256"
     ):
         raise ValueError("RBFE requires distinct complex and solvent system topologies")
+    verify_leg_result(complex_path, complex_data)
+    verify_leg_result(solvent_path, solvent_data)
     values = calculate(
         complex_delta_g,
         complex_uncertainty,
