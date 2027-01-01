@@ -44,6 +44,21 @@ def add_subcmd(subparsers):
     parser.set_defaults(func=run)
 
 
+def _conditional_lines(lines: list[str]) -> set[int]:
+    """Return the indices of the lines inside #ifdef or #ifndef blocks."""
+    depth = 0
+    inside = set()
+    for index, line in enumerate(lines):
+        directive = line.split(maxsplit=1)[:1]
+        if directive in (["#ifdef"], ["#ifndef"], ["#if"]):
+            depth += 1
+        elif directive == ["#endif"]:
+            depth -= 1
+        elif depth:
+            inside.add(index)
+    return inside
+
+
 def run(args):
     selector = AtomSelector(args.selection)
     parser = GromacsTopologyParser(args.topology)
@@ -66,6 +81,17 @@ def run(args):
     output_path = Path(args.output)
     with topology_path.open() as f:
         lines = f.readlines()
+
+    conditional = _conditional_lines(lines)
+    conditional_atoms = sum(
+        atom["linenumber"] in conditional for atom in selected_atoms
+    )
+    if conditional_atoms:
+        raise ValueError(
+            f"{conditional_atoms} selected atoms are inside #ifdef blocks, so the "
+            "atoms in use depend on the MDP define. Preprocess the topology with "
+            "gmx grompp -pp and use that file"
+        )
 
     updated_count = 0
     expected_updates = 0
