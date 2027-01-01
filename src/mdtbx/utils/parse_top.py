@@ -50,11 +50,14 @@ class MoleculeType:
     atoms: list[dict[str, str | int]]
     start_line: int
     end_line: int
+    # False when an include inside [ atoms ] holds atoms this file cannot see.
+    complete: bool = True
 
 
 class GromacsTopologyParser:
     def __init__(self, topology_file: str):
         all_moleculetypes: list[str] = []
+        incomplete: set[str] = set()
         moleculetype_dict: dict[str, MoleculeType] = {}
         current_section: str | None = None
         start_line_section: int | None = None
@@ -70,6 +73,12 @@ class GromacsTopologyParser:
                 continue
 
             if line.startswith("#"):
+                if (
+                    line.split(maxsplit=1)[0] == "#include"
+                    and current_section == "atoms"
+                    and current_moleculetype is not None
+                ):
+                    incomplete.add(current_moleculetype)
                 continue
 
             if line.startswith("[") and line.endswith("]"):
@@ -143,6 +152,9 @@ class GromacsTopologyParser:
             raise ValueError(
                 f"Moleculetype declaration is missing at {topology_path}:{len(lines)}"
             )
+        for name in incomplete:
+            if name in moleculetype_dict:
+                moleculetype_dict[name].complete = False
         self.topology_file = topology_file
         self.all_moleculetypes = all_moleculetypes
         self.moleculetype_dict = moleculetype_dict
@@ -167,6 +179,8 @@ class MoleculeBlock:
     count: int
     first_atom: int | None  # One-based; None when an earlier size is unknown.
     atom_names: list[str] | None
+    # (atom type, charge) per atom; the charge is None when the line omits it.
+    parameters: list[tuple[str, float | None]] | None = None
 
 
 def _expanded_lines(path: Path, seen: frozenset = frozenset()):
@@ -186,12 +200,32 @@ def molecule_blocks(path: str | Path) -> list[MoleculeBlock]:
     """Return the [ molecules ] entries with their global atom offsets."""
     section = None
     current = None
+    depth = 0
     names: dict[str, list[str]] = {}
+    charges: dict[int, list[tuple[str, float | None]]] = {}
     molecules = []
     for line in _expanded_lines(Path(path).resolve()):
         code = line.partition(";")[0].strip()
-        if not code or code.startswith("#"):
+        if not code:
             continue
+        if code.startswith("#"):
+            directive = code.split(maxsplit=1)[0]
+            if directive in {"#if", "#ifdef", "#ifndef"}:
+                depth += 1
+            elif directive == "#endif":
+                depth = max(depth - 1, 0)
+            elif directive == "#include":
+                # An include that was not found locally; its molecules are
+                # unknown, which _atom_names() below reports.
+                current = None
+            continue
+        if depth and section == "atoms" and current is not None:
+            # Both branches of a define would be counted, so every later
+            # molecule would start at the wrong atom.
+            raise ValueError(
+                f"{path} defines atoms inside a conditional block. "
+                "Preprocess it with gmx grompp -pp and use that topology"
+            )
         header = re.fullmatch(r"\[\s*(\w+)\s*\]", code)
         if header:
             section = header.group(1).lower()
@@ -199,15 +233,24 @@ def molecule_blocks(path: str | Path) -> list[MoleculeBlock]:
         fields = code.split()
         if section == "moleculetype":
             current = names.setdefault(fields[0], [])
+            if depth:
+                raise ValueError(
+                    f"{path} defines a molecule inside a conditional block. "
+                    "Preprocess it with gmx grompp -pp and use that topology"
+                )
         elif section == "atoms" and current is not None:
             current.append(fields[4])
+            charges.setdefault(id(current), []).append(
+                (fields[1], float(fields[6]) if len(fields) > 6 else None)
+            )
         elif section == "molecules":
             molecules.append((fields[0], int(fields[1])))
     blocks = []
     offset: int | None = 1
     for name, count in molecules:
         atom_names = names.get(name)
-        blocks.append(MoleculeBlock(name, count, offset, atom_names))
+        parameters = charges.get(id(atom_names)) if atom_names is not None else None
+        blocks.append(MoleculeBlock(name, count, offset, atom_names, parameters))
         if offset is not None and atom_names is not None:
             offset += count * len(atom_names)
         else:

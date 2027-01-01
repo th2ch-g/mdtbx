@@ -64,6 +64,16 @@ def run(args):
     parser = GromacsTopologyParser(args.topology)
 
     all_moleculetypes = parser.get_all_moleculetypes()
+    partial = [
+        name
+        for name in all_moleculetypes
+        if not parser.moleculetype_dict[name].complete
+    ]
+    if partial:
+        raise ValueError(
+            f"Atoms of {', '.join(partial)} come from an include, so a selection "
+            "cannot reach them. Preprocess the topology with gmx grompp -pp"
+        )
     if parser.external_moleculetypes:
         LOGGER.warning(
             "Molecules defined in included files are not selected: %s",

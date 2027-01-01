@@ -133,3 +133,19 @@ class TestPartialTemperingRun:
         with pytest.raises(ValueError, match="grompp -pp"):
             run(self._make_args(topology, out, selection="resname GLY"))
         assert not out.exists()
+
+    def test_atoms_behind_an_include_are_refused(self, tmp_path):
+        from mdtbx.utils.partial_tempering import run
+
+        (tmp_path / "tail.itp").write_text("4 O 1 ALA O 1 -0.5\n")
+        topology = tmp_path / "split.top"
+        topology.write_text(
+            "[ moleculetype ]\nProtein 3\n[ atoms ]\n"
+            "1 N 1 ALA N 1 -0.4\n2 CT 1 ALA CA 1 0.0\n"
+            '#include "tail.itp"\n[ system ]\ns\n[ molecules ]\nProtein 1\n'
+        )
+        out = tmp_path / "out.top"
+
+        with pytest.raises(ValueError, match="grompp -pp"):
+            run(self._make_args(topology, out, selection="resname ALA"))
+        assert not out.exists()

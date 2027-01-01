@@ -149,3 +149,52 @@ class TestGromacsTopologyParser:
 
         with pytest.raises(ValueError, match="declaration is missing"):
             GromacsTopologyParser(str(topology))
+
+
+CONDITIONAL_TOPOLOGY = """[ moleculetype ]
+ION 1
+[ atoms ]
+#ifdef AMBER
+1 IP 1 NA NA 1 1.0
+#else
+1 IB 1 NA NA 1 1.0
+#endif
+
+[ moleculetype ]
+LIG 3
+[ atoms ]
+1 c3 1 LIG C1 1 0.1
+2 oh 1 LIG O1 1 -0.1
+
+[ system ]
+test
+[ molecules ]
+ION 2
+LIG 1
+"""
+
+
+def test_molecule_blocks_refuses_atoms_behind_a_define(tmp_path):
+    from mdtbx.utils.parse_top import molecule_blocks
+
+    topology = tmp_path / "conditional.top"
+    topology.write_text(CONDITIONAL_TOPOLOGY)
+
+    with pytest.raises(ValueError, match="grompp -pp"):
+        molecule_blocks(topology)
+
+
+def test_molecule_blocks_reports_types_and_charges(tmp_path):
+    from mdtbx.utils.parse_top import molecule_blocks
+
+    topology = tmp_path / "plain.top"
+    topology.write_text(
+        CONDITIONAL_TOPOLOGY.replace("#ifdef AMBER\n", "")
+        .replace("#else\n1 IB 1 NA NA 1 1.0\n", "")
+        .replace("#endif\n", "")
+    )
+
+    blocks = molecule_blocks(topology)
+
+    assert [block.first_atom for block in blocks] == [1, 3]
+    assert blocks[1].parameters == [("c3", 0.1), ("oh", -0.1)]

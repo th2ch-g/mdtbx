@@ -212,7 +212,11 @@ def _ligand_block(topology, moltype):
             f"{topology} must contain exactly one {moltype} molecule, found {copies}"
         )
     if blocks[0].first_atom is None or not blocks[0].atom_names:
-        raise ValueError(f"Could not locate the atoms of {moltype} in {topology}")
+        raise ValueError(
+            f"Could not locate the atoms of {moltype} in {topology}. A molecule "
+            "before it comes from an include that is not next to the topology; "
+            "preprocess it with gmx grompp -pp and use that topology"
+        )
     return blocks[0]
 
 
@@ -221,7 +225,23 @@ def _validate_ligand(args, complex_topology, solvent_topology):
     bound = _ligand_block(complex_topology, args.moltype)
     free = _ligand_block(solvent_topology, args.moltype)
     if bound.atom_names != free.atom_names:
-        raise ValueError(f"{args.moltype} differs between complex and solvent")
+        raise ValueError(
+            f"{args.moltype} has different atom names in the complex and the "
+            "solvent topology"
+        )
+    if bound.parameters != free.parameters:
+        differing = [
+            name
+            for name, first, second in zip(
+                bound.atom_names, bound.parameters or [], free.parameters or []
+            )
+            if first != second
+        ]
+        raise ValueError(
+            f"{args.moltype} has different atom types or charges in the complex "
+            f"and the solvent topology: {', '.join(differing) or 'unknown atoms'}. "
+            "The thermodynamic cycle needs the same ligand in both legs"
+        )
     return range(bound.first_atom, bound.first_atom + len(bound.atom_names))
 
 
@@ -606,6 +626,7 @@ def run(args):
             args.lj_pme_comb_rule if args.dispersion == "lj-pme" else None
         ),
         "gmx_executable": args.gmx,
+        "lj_pme": args.dispersion == "lj-pme",
         "schedule_sources": {
             name: str(path) if path else None for name, path in schedule_sources.items()
         },
