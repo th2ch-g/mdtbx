@@ -18,7 +18,7 @@ class TestMutateRun:
             mutant="VAL",
             output=str(output),
             output_prefix=None,
-            rotamer=1,
+            rotamer=None,
             hydrogens="auto",
         )
 
@@ -31,6 +31,8 @@ class TestMutateRun:
         wizard = MagicMock()
         pymol_cmd = MagicMock()
         pymol_cmd.get_wizard.return_value = wizard
+        pymol_cmd.get_names.return_value = ["target", "mutation"]
+        pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
 
@@ -64,6 +66,8 @@ class TestMutateRun:
         wizard = MagicMock()
         pymol_cmd = MagicMock()
         pymol_cmd.get_wizard.return_value = wizard
+        pymol_cmd.get_names.return_value = ["target", "mutation"]
+        pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
 
@@ -73,3 +77,45 @@ class TestMutateRun:
 
         saved_path = pymol_cmd.save.call_args.args[0]
         assert saved_path.endswith("prefix.pdb")
+
+    @pytest.mark.parametrize("rotamer", [None, 1, 3])
+    def test_requested_rotamer_is_selected(self, tmp_path, monkeypatch, rotamer):
+        from mdtbx.build import mutate
+
+        pymol_cmd = MagicMock()
+        pymol_cmd.get_names.return_value = ["target", "mutation"]
+        pymol_cmd.count_states.return_value = 3
+        monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
+        monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        structure = tmp_path / "input.pdb"
+        structure.write_text("MODEL\nENDMDL\n")
+        args = self._make_args(structure, tmp_path / "out.pdb")
+        args.rotamer = rotamer
+
+        mutate.run(args)
+
+        expected = [] if rotamer is None else [((rotamer,),)]
+        assert pymol_cmd.frame.call_args_list == expected
+
+    @pytest.mark.parametrize(
+        ("names", "rotamer", "message"),
+        [(["target", "mutation"], 4, "has 3 rotamers"), (["target"], None, "N, C")],
+    )
+    def test_nothing_is_saved_without_a_valid_rotamer(
+        self, tmp_path, monkeypatch, names, rotamer, message
+    ):
+        from mdtbx.build import mutate
+
+        pymol_cmd = MagicMock()
+        pymol_cmd.get_names.return_value = names
+        pymol_cmd.count_states.return_value = 3
+        monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
+        monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        structure = tmp_path / "input.pdb"
+        structure.write_text("MODEL\nENDMDL\n")
+        args = self._make_args(structure, tmp_path / "out.pdb")
+        args.rotamer = rotamer
+
+        with pytest.raises(ValueError, match=message):
+            mutate.run(args)
+        pymol_cmd.save.assert_not_called()

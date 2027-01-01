@@ -8,6 +8,8 @@ from ..utils.pymol_session import pymol_session
 
 LOGGER = generate_logger(__name__)
 
+ROTAMER_OBJECT = "mutation"  # Created by the PyMOL mutagenesis wizard.
+
 SUPPORTED_MUTANTS = {
     "ALA",
     "ARG",
@@ -82,9 +84,10 @@ def add_subcmd(subparsers):
     )
     parser.add_argument(
         "--rotamer",
-        default=1,
+        default=None,
         type=int,
-        help="Rotamer index (1-based) shown by the mutagenesis wizard",
+        help="Rotamer index (1-based, most probable first). "
+        "If omitted, use the rotamer with the least strain",
     )
     parser.add_argument(
         "--hydrogens",
@@ -110,7 +113,7 @@ def run(args):
     mutant = args.mutant.upper()
     if mutant not in SUPPORTED_MUTANTS:
         raise ValueError(f"Unsupported mutant residue: {mutant}")
-    if args.rotamer < 1:
+    if args.rotamer is not None and args.rotamer < 1:
         raise ValueError("--rotamer must be 1 or larger")
 
     structure_path = Path(args.structure)
@@ -135,11 +138,27 @@ def run(args):
         wizard.set_mode(mutant)
         wizard.set_hyd(args.hydrogens)
         wizard.do_select(selection_name)
-        if args.rotamer > 1:
+        if ROTAMER_OBJECT not in pymol_cmd.get_names():
+            raise ValueError(
+                f"The residue needs one N, C, and O atom each: {args.selection}"
+            )
+        rotamers = pymol_cmd.count_states(ROTAMER_OBJECT)
+        if args.rotamer is not None:
+            if args.rotamer > rotamers:
+                raise ValueError(
+                    f"--rotamer {args.rotamer} is out of range: "
+                    f"{mutant} has {rotamers} rotamers here"
+                )
             pymol_cmd.frame(args.rotamer)
+        rotamer = pymol_cmd.get_state()
         wizard.apply()
         pymol_cmd.set_wizard()
         pymol_cmd.save(str(output_pdb), object_name)
 
     LOGGER.info(f"{output_pdb} generated")
-    return {"outputs": [str(output_pdb)], "mutant": mutant}
+    return {
+        "outputs": [str(output_pdb)],
+        "mutant": mutant,
+        "rotamer": rotamer,
+        "rotamers_available": rotamers,
+    }
