@@ -202,11 +202,15 @@ RESIDUE_SYMBOL: {args.resname}
     ]
     run_cmd(cmd, log=f"{args.resname}_gaff2.frcmod generated")
 
-    missing = split_frcmod(
+    terms = split_frcmod(
         f"{args.resname}_parm10.frcmod", f"{args.resname}_gaff2.frcmod"
     )
-    if missing:
-        LOGGER.warning("No parameter in parm10 or GAFF2: %s", ", ".join(missing))
+    if terms["missing"]:
+        LOGGER.warning(
+            "No parameter in parm10 or GAFF2: %s", ", ".join(terms["missing"])
+        )
+    if terms["default"]:
+        LOGGER.warning("Generic default parameters: %s", ", ".join(terms["default"]))
 
     return {
         "outputs": [
@@ -216,5 +220,6 @@ RESIDUE_SYMBOL: {args.resname}
         ],
         "qm": args.qm,
         "charge_e": args.charge,
-        "missing_parameters": missing,
+        "missing_parameters": terms["missing"],
+        "default_parameters": terms["default"],
     }

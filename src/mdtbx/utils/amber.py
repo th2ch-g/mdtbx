@@ -112,17 +112,24 @@ def _frcmod_terms(lines):
             yield line, (section, *types)
 
 
-def split_frcmod(primary: str | Path, fallback: str | Path) -> list[str]:
-    """Make two parmchk2 files complementary; return the terms found in neither.
+def split_frcmod(primary: str | Path, fallback: str | Path) -> dict:
+    """Make two parmchk2 files complementary and report what is not measured.
 
     parmchk2 writes zeros with an ATTN note for a term it cannot assign. Those
     lines are removed from primary, and fallback keeps only these terms, so that
-    it cannot replace a parameter of the primary force field.
+    it cannot replace a parameter of the primary force field. Terms that primary
+    fills with a generic default are kept, because that is how the force field
+    treats them, but they are reported so that they can be looked at.
     """
     primary, fallback = Path(primary), Path(fallback)
     first = list(_frcmod_terms(primary.read_text().splitlines()))
     second = list(_frcmod_terms(fallback.read_text().splitlines()))
     unassigned = {term for line, term in first if term and "ATTN" in line}
+    defaults = {
+        term
+        for line, term in first
+        if term and "ATTN" not in line and "default value" in line
+    }
     assigned = {term for line, term in second if term and "ATTN" not in line}
     for path, rows in (
         (primary, [line for line, _ in first if "ATTN" not in line]),
@@ -136,4 +143,11 @@ def split_frcmod(primary: str | Path, fallback: str | Path) -> list[str]:
         ),
     ):
         path.write_text("\n".join(rows) + "\n")
-    return [" ".join((t[0], "-".join(t[1:]))) for t in sorted(unassigned - assigned)]
+    return {
+        "missing": _term_names(unassigned - assigned),
+        "default": _term_names(defaults),
+    }
+
+
+def _term_names(terms) -> list[str]:
+    return [" ".join((term[0], "-".join(term[1:]))) for term in sorted(terms)]

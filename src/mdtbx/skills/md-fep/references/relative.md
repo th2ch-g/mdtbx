@@ -7,7 +7,7 @@
 Needs `pmx` in an environment of its own; pass it with `--pmx`.
 
 ```bash
-mdtbx gen_am1bcc -s a.sdf -r LGA -c CHARGE -o parm_a      # same for B
+mdtbx gen_am1bcc -s a.mol2 -r LGA -c CHARGE -o parm_a     # .mol or .mol2; same for B
 mdtbx pmx_ligand_hybrid --source-a a.sdf --source-b b.sdf \
     --parameterized-a parm_a/LGA.mol2 --parameterized-b parm_b/LGB.mol2 \
     --structure-a parm_a/LGA.pdb --structure-b parm_b/LGB.pdb \
@@ -56,7 +56,7 @@ constraints). Only bonded terms of the dummy atoms may differ.
 route. FEP/REST also heats the region around the change:
 
 ```bash
-mdtbx setup_fep_rest -f prd.mdp -p dual/dual.top -c eq0/final.gro --replicas 32 \
+mdtbx setup_fep_rest -f prd.mdp -p dual/dual.top -c eq0/02_npt/stage.gro --replicas 32 \
     --max-temperature 1200 --hot-distance 0.4 --gmx gmx_mpi -o fep_rest
 mdtbx run_fep --path fep_rest --multidir --replex 1000 --ntomp 1
 mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4

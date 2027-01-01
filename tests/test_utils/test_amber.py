@@ -48,8 +48,30 @@ def test_split_frcmod_keeps_primary_terms_and_reports_missing_ones(tmp_path):
         f"CT-NX   {zero}\nC -O    {zero}\n\nIMPROPER\nN3-O -C -CT    1.1  180.0  2.0\n"
     )
 
-    assert split_frcmod(primary, fallback) == ["BOND CT-NX"]
+    assert split_frcmod(primary, fallback) == {
+        "missing": ["BOND CT-NX"],
+        "default": [],
+    }
     assert "ATTN" not in primary.read_text() + fallback.read_text()
     text = fallback.read_text()
     assert "N3-CT" in text and "N3-O -C -CT" in text
     assert "CT-CT" not in text and "C -O " not in text
+
+
+def test_split_frcmod_reports_terms_filled_with_a_default(tmp_path):
+    from mdtbx.utils.amber import split_frcmod
+
+    primary = tmp_path / "primary.frcmod"
+    fallback = tmp_path / "fallback.frcmod"
+    primary.write_text(
+        "R\nIMPROPER\nCT-N -C -O    1.1  180.0  2.0   Using the default value\n"
+    )
+    fallback.write_text(
+        "R\nIMPROPER\nCT-N -C -O    2.2  180.0  2.0   same as X -X -c -o\n"
+    )
+
+    terms = split_frcmod(primary, fallback)
+
+    assert terms == {"missing": [], "default": ["IMPR C-CT-N-O"]}
+    assert "1.1" in primary.read_text()
+    assert "2.2" not in fallback.read_text()
