@@ -17,6 +17,7 @@ from pymbar.timeseries import statistical_inefficiency
 
 GAS_CONSTANT = 0.00831446261815324  # kJ/mol/K
 MINIMUM_OVERLAP = 0.03
+ANGULAR = frozenset({"angle", "dihedral", "angle-axis"})
 
 
 def read_window(dump, coordinate):
@@ -168,7 +169,7 @@ def main(argv=None):
         samples,
         windows,
         edges,
-        angular=geometry in {"angle", "dihedral", "angle-axis"},
+        angular=geometry in ANGULAR,
         periodic=periodic,
         jacobian=args.jacobian,
     )
@@ -176,7 +177,7 @@ def main(argv=None):
     centres = [window["center"] for window in windows]
     if periodic and centres[0] + 360 - centres[-1] <= 1.5 * np.diff(centres).max():
         neighbours = np.append(neighbours, overlap[-1, 0])
-    unit = "nm" if geometry == "distance" else "degree"
+    unit = "degree" if geometry in ANGULAR else "nm"
     with open(args.output, "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([f"{geometry}_{unit}", "kj_mol", "error_kj_mol"])

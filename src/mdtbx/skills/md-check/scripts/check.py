@@ -123,6 +123,9 @@ def agrees(expected, actual):
             and expected.get("min", -math.inf) <= actual
             and actual <= expected.get("max", math.inf)
         )
+    if type(expected) is int and type(actual) is int:
+        # Counts and step numbers are exact; only printed reals need a tolerance.
+        return expected == actual
     if _is_number(expected) and _is_number(actual):
         return math.isclose(expected, actual, rel_tol=PRINTED_PRECISION, abs_tol=0)
     if isinstance(expected, list) and isinstance(actual, list):

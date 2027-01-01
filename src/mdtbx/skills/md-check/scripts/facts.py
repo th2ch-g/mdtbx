@@ -156,7 +156,8 @@ def describe_system(universe, dump):
     atoms = universe.atoms
     charge = float(atoms.total_charge())
     waters = [residue for residue in universe.residues if _is_water(residue)]
-    water_atoms = sum((residue.atoms for residue in waters), atoms[:0])
+    water_residues = np.array([residue.resindex for residue in waters], dtype=int)
+    water_atoms = atoms[np.isin(atoms.resindices, water_residues)]
     rest = atoms - water_atoms
     ions, others = Counter(), []
     for fragment in rest.fragments:

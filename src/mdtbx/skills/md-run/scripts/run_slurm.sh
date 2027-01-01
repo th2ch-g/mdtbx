@@ -13,8 +13,13 @@ set -euo pipefail
 # Copy this file into run/, then edit this block for the target cluster.
 GROMACS_BIN="${GROMACS_BIN:-/path/to/installer/gmx}"
 MINIMIZATION_GROMACS_BIN="${MINIMIZATION_GROMACS_BIN:-$GROMACS_BIN}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# Slurm runs a copy of this file in its spool directory, so the inputs are
+# looked for where sbatch was called instead.
+SCRIPT_DIR="$(cd "${SLURM_SUBMIT_DIR:-$(dirname "${BASH_SOURCE[0]}")}" && pwd -P)"
 SYSTEM_DIR="${SYSTEM_DIR:-$SCRIPT_DIR}"
+# The copy that was submitted, which is the one worth reading and fingerprinting.
+SCRIPT_FILE="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
+[[ -f "$SCRIPT_FILE" ]] || SCRIPT_FILE="${BASH_SOURCE[0]}"
 MAXWARN="${MAXWARN:-0}"
 PRODUCTION_PREFIX="${PRODUCTION_PREFIX:-prd}"
 PRODUCTION_SEGMENTS="${PRODUCTION_SEGMENTS:-10}"
@@ -88,7 +93,7 @@ if $CHECK_ONLY; then
             segments * steps * dt / 1000}' "${SYSTEM_DIR}/prd.mdp"
     echo "GROMACS (not started by this check): $GROMACS_BIN"
     echo "CPU minimization: $MINIMIZATION_GROMACS_BIN"
-    ! grep -q '^#SBATCH .*CHANGE_ME' "${BASH_SOURCE[0]}" ||
+    ! grep -q '^#SBATCH .*CHANGE_ME' "$SCRIPT_FILE" ||
         echo "WARNING: an #SBATCH line still contains CHANGE_ME"
     echo "This script does not submit itself. Use sbatch only after reviewing it."
     exit 0
@@ -140,7 +145,7 @@ validate_stage() {
 # Canonical setup writes a self-contained topology and its restraint includes here.
 stage_fingerprint() {
     local file
-    for file in "$@" gmx.top index.ndx ./*.itp "${BASH_SOURCE[0]}"; do
+    for file in "$@" gmx.top index.ndx ./*.itp "$SCRIPT_FILE"; do
         [[ -f "$file" ]] || continue
         sha256sum "$file" | awk '{print $1}'
     done | sha256sum | awk '{print $1}'
