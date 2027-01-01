@@ -67,7 +67,10 @@ not repair missing overlap.
   (issue 5730); it matters when many atoms are.
 - A net charge change needs a finite-size correction (or a co-alchemical ion);
   mdtbx does not calculate one. Ask the user.
-- `--temperature` replaces `ref_t` of the MDP. Leave it out to use the MDP.
+- For `setup_fep`, set the temperature in the MDP. Only `setup_abfe`,
+  `setup_fep_rest` and `equilibrate_fep` accept a setup-time `--temperature`
+  override. For `analyze_fep` this flag supplies a missing temperature or
+  checks the recorded value. A conflicting temperature stops the analysis.
 - Restrain or keep the ligand in place in the decoupled state; an unrestrained
   ligand leaves the site and the result has no defined standard state.
 

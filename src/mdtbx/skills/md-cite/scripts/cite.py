@@ -78,7 +78,11 @@ def log_citations(text):
 def used_tools(names, records):
     used = {name.lower() for name in names}
     for record in records:
-        for scope in [record, *record.get("runs", {}).values()]:
+        for scope in [
+            record,
+            *record.get("runs", {}).values(),
+            *record.get("stages", {}).values(),
+        ]:
             for evidence in scope.get("evidence", {}).values():
                 words = evidence["command"].split()
                 used |= {Path(word).name.lower() for word in words}

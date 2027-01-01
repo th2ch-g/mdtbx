@@ -20,8 +20,9 @@ mdtbx cmd packmol-memgen --pdb system.pdb --preoriented \
 - Use the `bilayer_*_lipid.top` and matching `.crd`; there must be exactly one
   pair, possibly named `_noclash`.
 
-The final composition is never exactly the requested ratio because whole lipids
-are removed. Read the counts per leaflet with `md-check` and ask the user.
+Removal of whole lipids can change the ratio. Check both leaflet counts with
+`md-check`. Inspect any ambiguous lipid in the coordinates and compare with
+the packing log before accepting the composition.
 
 Then convert with `amb2gro` (ParmEd; ACPYPE topologies have failed with several
 restraint blocks) and write two restraint sets:
@@ -35,6 +36,10 @@ The macros `POSRES_FC` and `POSRES_LIPID_FC` come from the mdp files in
 `mdp/membrane`. Lipid force constants fall 100, 40, 40, 20, 4, 0
 kJ mol⁻¹ nm⁻² over the six stages; those of the protein are in the files.
 Adapt the lipid selection to the residues actually present.
+
+The membrane template uses `constraints = none` for minimization only.
+Keep the position restraints. Stop on any LINCS warning and inspect the
+reported atoms and the packing before retrying.
 
 Packmol packing is looser than CHARMM-GUI's: expect the box to shrink, and
 extend equilibration until area per lipid is stable.

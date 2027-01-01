@@ -161,6 +161,7 @@ class TestPcaRun:
             out,
             output_average=out_average,
             selection_cal_trj="name CA",
+            selection_cal_ref="name CA",
         )
         run(args)
 
@@ -168,6 +169,45 @@ class TestPcaRun:
         topology = trajectory_files["traj"].topology
         assert average.n_atoms == len(topology.select("name CA"))
         assert average.n_atoms < topology.n_atoms
+
+    @pytest.mark.parametrize("reference", ["resid 9999", "all", "name C"])
+    def test_invalid_reference_selection(self, trajectory_files, tmp_path, reference):
+        from mdtbx.cv.pca import run
+
+        out = tmp_path / "invalid.npy"
+        args = self._make_args(
+            trajectory_files,
+            out,
+            selection_cal_trj="name CA",
+            selection_cal_ref=reference,
+        )
+        with pytest.raises(ValueError, match="selection_cal_ref"):
+            run(args)
+        assert not out.exists()
+
+    def test_fit_reference_must_match_atom_order(self, trajectory_files, tmp_path):
+        from mdtbx.cv.pca import run
+
+        args = self._make_args(
+            trajectory_files,
+            tmp_path / "pca.npy",
+            selection_fit_trj="name CA",
+            selection_fit_ref="name C",
+        )
+        with pytest.raises(ValueError, match="selection_fit_ref"):
+            run(args)
+
+    def test_reference_residue_numbers_may_differ(self, trajectory_files, tmp_path):
+        from mdtbx.cv.pca import run
+
+        ref = tmp_path / "renumbered.pdb"
+        traj = trajectory_files["traj"][0]
+        for residue in traj.topology.residues:
+            residue.resSeq += 10
+        traj.save_pdb(str(ref))
+        args = self._make_args(trajectory_files, tmp_path / "pca.npy")
+        args.reference = str(ref)
+        run(args)
 
     def test_nested_output_directories_are_created(self, trajectory_files, tmp_path):
         from mdtbx.cv.pca import run
@@ -236,11 +276,11 @@ class TestPcaRun:
         args = types.SimpleNamespace(
             topology=trajectory_files["pdb"],
             trajectory=trajectory_files["xtc"],
-            reference=trajectory_files["pdb"],
+            reference="ignored.pdb",
             selection_cal_trj="Backbone",
-            selection_cal_ref="Backbone",
+            selection_cal_ref="Ignored",
             selection_fit_trj="Backbone",
-            selection_fit_ref="Backbone",
+            selection_fit_ref="Ignored",
             output=str(out),
             gmx=True,
             n_components=2,
@@ -253,6 +293,9 @@ class TestPcaRun:
         data = np.load(str(out_npz))
         saved_pc = np.load(str(out))
 
+        assert data["reference_path"].item() == args.topology
+        assert data["selection_cal_ref"].item() == args.selection_cal_trj
+        assert data["selection_fit_ref"].item() == args.selection_fit_trj
         assert np.allclose(saved_pc, [[0.1, 0.2], [0.3, 0.4]])
         assert data["components"].shape == (2, traj.n_atoms, 3)
         assert data["mean_xyz"].shape == (traj.n_atoms, 3)

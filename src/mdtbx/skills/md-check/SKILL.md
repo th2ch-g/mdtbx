@@ -19,7 +19,8 @@ this directory (`mdtbx skill md-check --path`).
    # setup: the TPR of the first restrained stage and its grompp output
    facts.py -s eq1.tpr --grompp-log eq1.grompp.log -o facts-setup.json
    # run: each finished stage
-   facts.py -s prd1.tpr -g prd1.log --mdrun-log prd1.mdrun.log -e prd1.edr -o facts-prd1.json
+   facts.py -s prd1.tpr -g prd1.log --mdrun-log prd1.mdrun.log \
+       --grompp-log prd1.grompp.log -e prd1.edr -o facts-prd1.json
    # analysis: the trajectory that was analysed
    facts.py -s fitted.tpr -f fitted.xtc -o facts-analysis.json
    ```
@@ -29,6 +30,11 @@ this directory (`mdtbx skill md-check --path`).
    Check the exit status of `grompp` first. Use the TPR and complete combined
    log from that invocation. If the captured mdrun output is unavailable,
    omit `--mdrun-log` and report that stderr was not checked.
+   Keep the runner's prepared and output checksum files next to the TPR.
+   When given a runner TPR and log, the script also reads the matching
+   preprocessing and captured mdrun logs. Missing or mismatched records
+   stop verification. Without runner records,
+   matching parameters and times alone cannot prove file identity.
 
    The `system` and `mdp` facts describe the TPR. For anything not covered,
    see `references/facts.md`.
@@ -36,23 +42,30 @@ this directory (`mdtbx skill md-check --path`).
 2. Measure every `agent` item and record the evidence:
 
    ```bash
-   check.py evidence protocol.yaml ID --actual VALUE --command "..." --file OUTPUT
+   check.py evidence protocol.yaml ID --facts facts-setup.json --actual VALUE --command "..." --file OUTPUT
    ```
 
-   For run items, add the same `--facts` and `--phase` to `evidence`
-   and `decide` as to `run`. A measurement or decision for one segment
-   does not transfer to another. Re-record run evidence from older records.
+   Always pass the same `--facts` to `evidence`, `decide` and `run`.
+   For run items also pass the same `--phase`. Each record applies only
+   to that stage and its exact facts. Regenerate facts and recheck older
+   evidence before using it with the new file fingerprints.
 
 3. Compare:
 
    ```bash
    check.py run protocol.yaml --stage setup --facts facts-setup.json -o check-setup.json
    check.py run protocol.yaml --stage run --phase production --facts facts-prd1.json
+   check.py run protocol.yaml --stage analysis --facts facts-analysis.json
    ```
 
    For `mini` use `--phase minimization`, for `eq1` through `eq6` use
    `--phase equilibration`, and for each production segment use
    `--phase production`. Fixed checks run in every phase.
+   If the protocol has setup items, pass setup first. A successful setup
+   records the system identity and source fingerprints. Each run must match
+   a verified system. A failed setup check revokes that system's previous
+   pass. Repeat setup verification after reapproval or a change
+   to setup evidence. Keep the source files available.
 
 ## When it stops
 
@@ -67,11 +80,13 @@ precision of `gmx dump` (relative tolerance 1e-5). When a check stops
 3. wait for the answer. If the user accepts, record their reason:
 
    ```bash
-   check.py decide protocol.yaml ID --actual VALUE --reason "..."
+   check.py decide protocol.yaml ID --facts facts-setup.json --actual VALUE --reason "..."
    ```
 
    A decision covers only that exact actual value. `fixed/` checks also need
    `--expected`. Missing values must be measured before a decision can apply.
+   A user judgement must match its approved target. Resolve file or system
+   identity failures by supplying the correct files and repeating checks.
 
 Never call `approve` or `decide` on your own judgement, and never pass
 `-maxwarn` to silence `grompp`: report the warning.
@@ -84,10 +99,12 @@ analysis if the user wants the result verified.
 
 ## Fixed checks
 
-Always applied, whether or not the protocol lists them: zero net charge, no
-`grompp` warnings or errors, every lipid assigned to a leaflet; finished
-`mdrun`, finite forces, no LINCS warnings, last step reached or minimization
-converged; no gaps or repeated frames in the analysed trajectory.
+Setup checks charge, lipid assignments and preprocessing diagnostics.
+Run checks include supplied preprocessing logs, completion, finite forces,
+LINCS warnings and minimization convergence or the final dynamics step and
+time. The TPR is compared with logged parameters and the full supplied
+energy time range, even when averages use `-b`. Analysis checks trajectory
+gaps and repeated frames.
 
 ## Reporting
 

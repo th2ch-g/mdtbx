@@ -3,6 +3,10 @@
 These files provide the minimization, six-stage equilibration, and production
 defaults of the `md-setup` skill.
 
+Minimization keeps the position restraints but does not convert bonds to
+hydrogen into constraints. Explicit topology constraints such as rigid water
+still apply. The first equilibration stage enables `constraints = h-bonds`.
+
 Packmol-Memgen systems can require gentler restraints and more equilibration
 than systems prepared by other membrane builders. In particular, inspect the
 packing, box dimensions, pressure-coupling behavior, and all restraint include

@@ -10,16 +10,31 @@
 | `system/ions/NAME(CHARGE)`                                | count, for example `system/ions/Na+(+1)`                                            |
 | `system/ion_molar/.../per_box_volume`, `per_water`        | two concentration conventions                                                       |
 | `system/lipids/LABEL`                                     | lipid molecules; Lipid21 labels join residues, `OL-PA-PC` is POPC                   |
-| `system/leaflets/upper/LABEL`                             | per leaflet, from the head-to-tail direction                                        |
+| `system/leaflets/upper/LABEL`                             | per leaflet, requiring position and orientation to agree                            |
+| `system/unknown_leaflet_first_atoms`                      | one-based first atom of each lipid requiring inspection                             |
+| `system/atom_identity`                                    | digest of the atom inventory, connectivity and selected parameter tables            |
 | `system/solutes/N/...`                                    | remaining molecules, largest first                                                  |
 | `system/disulfides`, `system/residues/NAME`               | SG–SG bonds, non-water residues                                                     |
 | `system/restraints/atoms`, `.../groups/N/force_constants` | position restraints that are active in this TPR                                     |
 | `trajectory/frames`, `first_ps`, `last_ps`, `interval_ps` | the trajectory read                                                                 |
 | `log/version`, `log/last_ps`                              | the run                                                                             |
+| `energy_times/first_ps`, `energy_times/last_ps`           | full EDR range reported by GROMACS, in ps                                           |
 | `energy/Temperature/average`                              | from `gmx energy`; `null` when the term does not exist                              |
 
 Averages never equal the target exactly. Give such items a criterion,
 `expected: {min: 309, max: 311}`, and have the user approve it.
+
+For a single planar bilayer normal to z, the periodic mean of the lipid
+centres estimates the midplane. Inspect `system/leaflets/unknown` whenever
+head position conflicts with orientation or the head cannot be identified.
+Inspect curved and multiple bilayers independently.
+
+For run times, the fixed checks allow half a printed unit, 0.000005 ps for
+the log and 0.0005 ps for `gmx check -e`. The identity includes ordered
+atom names, types, residues, masses, charges, bonds and the LJ, angle
+and proper and improper periodic torsion tables. It excludes box,
+coordinates, bond force constants, restraint strengths and constraint
+settings. Use the run directory checksums to detect topology file edits.
 
 Use the exact ion labels from the TPR. An absent label counts as zero only
 when the inventory contains no ions of that charge. Otherwise check the names

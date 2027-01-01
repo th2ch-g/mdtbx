@@ -22,28 +22,45 @@ preprocessing and analysis. If none is installed, use `md-install`.
 2. `bash run_slurm.sh --check` lists what will run and the total time. It cannot
    test a GROMACS that starts only on a compute node, and says so.
 3. Look at the target nodes (`sinfo`, `scontrol show node`) and match cores and
-   GPUs. Do not compute on a login node. For a long run, measure first:
-
-   ```bash
-   mdtbx opt_perf --mdrun-command "/path/to/gmx mdrun -deffnm prd1 -nsteps 20000" \
-       --ntomp 4 8 16 --n-gpu 1
-   ```
-
+   GPUs. Do not compute on a login node. Keep `MAXWARN=0`.
 4. Submit only with the user's authorization, within the agreed number of
    simultaneous jobs. Use `sbatch --export=ALL,STOP_AFTER=eq6 run_slurm.sh`
    to stop for review before production. To review earlier stages individually,
    set `STOP_AFTER` to `mini` or the relevant `eq1` through `eq5` instead.
 5. Follow `md-check` for each finished stage with `--stage run` and its
-   `--phase`. Check temperature, pressure, density, and box size over time.
+   `--phase`. Include the stage's `--grompp-log`, `--mdrun-log` and EDR.
+   Each equilibration stage uses the preceding structure as its restraint
+   reference. Check temperature, pressure, density, and box size over time.
    Once equilibrated, submit the same script without `STOP_AFTER` for
    production. Without this variable the script runs all stages in one job.
 
 Report finished, running, pending, and failed stages separately.
 
+## Benchmark before long production
+
+Stop after `eq6` and check equilibration first. From the run directory in
+an authorized compute allocation, set `GROMACS_BIN` to the production binary.
+Use a fresh sibling directory so trial files never enter the restart record.
+Choose thread counts within the allocation and unset conflicting thread limits.
+
+```bash
+mkdir ../benchmark
+"$GROMACS_BIN" grompp -f prd.mdp -p gmx.top -c eq6.gro -r eq6.gro \
+    -t eq6.cpt -n index.ndx -o ../benchmark/trial.tpr -po ../benchmark/mdout.mdp
+(
+    cd ../benchmark
+    mdtbx opt_perf --mdrun-command "$GROMACS_BIN mdrun -deffnm trial -nsteps 20000" \
+        --ntomp 4 8 --n-gpu 1
+)
+```
+
 ## Restart
 
 Resubmit the same script. It verifies checksums of inputs and outputs, resumes
 from `STAGE.cpt` with `-append`, and refuses to continue when an input changed.
+Keep topology includes local and readable, including nested and conditional
+files. The runner resolves literal includes relative to their parent and
+then the run directory. Vendor any includes that require a library search.
 Never delete `.cpt`, `.tpr`, or `*.sha256`, and never continue from a `.gro`
 alone. A minimization interrupted before writing its final structure and
 without a checkpoint restarts from the verified TPR. Completed stages also

@@ -36,6 +36,8 @@ def test_membrane_restraint_macros_match_the_templates():
         mdp = (SKILLS / "md-setup/mdp/membrane" / f"{stage}.mdp").read_text()
         assert "-DPOSRES_LIPID" in mdp
         assert "-DPOSRES_LIPID_FC=" in mdp
+        expected = "none" if stage == "mini" else "h-bonds"
+        assert re.search(rf"^constraints\s*=\s*{expected}$", mdp, re.MULTILINE)
 
 
 def test_slurm_check_requires_installer_gromacs_without_running_it(tmp_path: Path):

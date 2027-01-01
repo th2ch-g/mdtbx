@@ -29,8 +29,9 @@ Setting up one method in detail: `references/replica_exchange.md`,
 
 - Replicas or windows differ only in what defines them:
   `compare.py rep*/run.tpr --expect ref-t` (temperature),
-  `--expect pull-coord1-init` (umbrella; add `pull-coord1-k` if it varies),
-  nothing (REST2).
+  `--expect pull-coord1-init` for GROMACS umbrellas (add `pull-coord1-k` if
+  it varies), no `--expect` for REST2 or PLUMED REUS. Check PLUMED restraints
+  against COLVAR as described in `references/umbrella.md`.
 - Each replica starts from an equilibrated structure for its own condition.
 - The same time is discarded everywhere; state how it was chosen.
 - The profile from the first and second half agree within the error, and so do

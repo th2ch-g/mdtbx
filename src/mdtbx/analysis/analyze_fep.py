@@ -42,7 +42,7 @@ def add_subcmd(subparsers):
     parser.add_argument(
         "--temperature",
         type=float,
-        help="Override temperature [K]",
+        help="Supply temperature [K] when missing or verify the recorded temperature",
     )
     parser.add_argument(
         "-o",

@@ -3,7 +3,9 @@
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import yaml
 
@@ -195,10 +197,20 @@ def test_every_item_needs_an_approval_and_a_result(good, capsys):
     evidence.write_text("3")
     check.main(
         ["evidence", protocol, "pose", "--actual", "3", "--command", "count"]
-        + ["--file", str(evidence)]
+        + ["--file", str(evidence), "--facts", str(good / "facts.json")]
     )
     check.main(
-        ["decide", protocol, "forcefield", "--actual", "suitable", "--reason", "ok"]
+        [
+            "decide",
+            protocol,
+            "forcefield",
+            "--actual",
+            "suitable",
+            "--reason",
+            "ok",
+            "--facts",
+            str(good / "facts.json"),
+        ]
     )
     _code, statuses = _statuses(good, protocol)
     assert statuses["pose"] == statuses["forcefield"] == "match"
@@ -223,11 +235,31 @@ def test_a_missing_ion_is_reported_and_a_decision_covers_only_it(tmp_path):
     assert statuses["chloride"] == statuses["fixed/charge"] == "mismatch"
 
     check.main(
-        ["decide", protocol, "chloride", "--actual", "1", "--reason", "accepted"]
+        [
+            "decide",
+            protocol,
+            "chloride",
+            "--actual",
+            "1",
+            "--reason",
+            "accepted",
+            "--facts",
+            str(tmp_path / "facts.json"),
+        ]
     )
     assert _statuses(tmp_path, protocol)[1]["chloride"] == "accepted"
     check.main(
-        ["decide", protocol, "chloride", "--actual", "0", "--reason", "accepted"]
+        [
+            "decide",
+            protocol,
+            "chloride",
+            "--actual",
+            "0",
+            "--reason",
+            "accepted",
+            "--facts",
+            str(tmp_path / "facts.json"),
+        ]
     )
     assert _statuses(tmp_path, protocol)[1]["chloride"] == "mismatch"
 
@@ -341,6 +373,8 @@ def test_diagnostics_include_mdrun_stderr_and_ignore_permittivity(tmp_path):
 def test_reapproval_invalidates_changed_decisions_and_evidence(tmp_path):
     protocol = _protocol(tmp_path)
     check.main(["approve", protocol])
+    file = tmp_path / "facts.json"
+    file.write_text('{"system": {"water": 10}}')
     evidence = tmp_path / "measurement"
     evidence.write_text("3")
     check.main(
@@ -354,11 +388,23 @@ def test_reapproval_invalidates_changed_decisions_and_evidence(tmp_path):
             "count",
             "--file",
             str(evidence),
+            "--facts",
+            str(file),
         ]
     )
     for name, value in [("forcefield", "suitable"), ("sodium", "1")]:
         check.main(
-            ["decide", protocol, name, "--actual", value, "--reason", "accepted"]
+            [
+                "decide",
+                protocol,
+                name,
+                "--actual",
+                value,
+                "--reason",
+                "accepted",
+                "--facts",
+                str(file),
+            ]
         )
     data = check.load_protocol(protocol)
     data["items"][-1]["what"] = "A different force field"
@@ -366,10 +412,12 @@ def test_reapproval_invalidates_changed_decisions_and_evidence(tmp_path):
     (tmp_path / "protocol.yaml").write_text(yaml.safe_dump(data))
     check.main(["approve", protocol])
     record = check.load_record(protocol)
-    assert record["evidence"] == {}
-    assert set(record["decisions"]) == {"sodium"}
-    assert record["approvals"][0]["evidence"]["pose"]["actual"] == 3
-    assert record["approvals"][0]["decisions"]["forcefield"]["actual"] == "suitable"
+    (scope,) = record["stages"].values()
+    (previous,) = record["approvals"][0]["stages"].values()
+    assert scope["evidence"] == {}
+    assert set(scope["decisions"]) == {"sodium"}
+    assert previous["evidence"]["pose"]["actual"] == 3
+    assert previous["decisions"]["forcefield"]["actual"] == "suitable"
 
 
 def test_protocol_template_scopes_production_targets():
@@ -451,3 +499,208 @@ def test_run_evidence_and_exceptions_do_not_transfer_between_segments(tmp_path):
     assert statuses(200)["fixed/lincs-warnings"] == "mismatch"
     assert statuses(200)["pose"] == "unverified"
     assert statuses(100, "equilibration")["fixed/lincs-warnings"] == "mismatch"
+
+
+@pytest.mark.parametrize("stage", ["setup", "analysis"])
+def test_measurements_and_decisions_are_bound_to_their_facts(tmp_path, stage):
+    path = _protocol(tmp_path)
+    protocol = check.load_protocol(path)
+    for item in protocol["items"]:
+        item["stage"] = stage
+    (tmp_path / "protocol.yaml").write_text(yaml.safe_dump(protocol))
+    check.main(["approve", path])
+    facts = tmp_path / "facts.json"
+    facts.write_text('{"system":{"water":10}}')
+    evidence = tmp_path / "count"
+    evidence.write_text("3")
+    check.main(
+        [
+            "evidence",
+            path,
+            "pose",
+            "--actual",
+            "3",
+            "--command",
+            "count",
+            "--file",
+            str(evidence),
+            "--facts",
+            str(facts),
+        ]
+    )
+    check.main(
+        [
+            "decide",
+            path,
+            "forcefield",
+            "--actual",
+            "suitable",
+            "--reason",
+            "ok",
+            "--facts",
+            str(facts),
+        ]
+    )
+    assert _statuses(tmp_path, path, stage)[1]["pose"] == "match"
+    facts.write_text('{"system":{"water":11}}')
+    _, statuses = _statuses(tmp_path, path, stage)
+    assert statuses["pose"] == statuses["forcefield"] == "unverified"
+    check.main(
+        [
+            "decide",
+            path,
+            "forcefield",
+            "--actual",
+            "rejected",
+            "--reason",
+            "wrong",
+            "--facts",
+            str(facts),
+        ]
+    )
+    assert _statuses(tmp_path, path, stage)[1]["forcefield"] == "mismatch"
+
+
+def test_run_checks_the_verified_setup_and_its_sources(tmp_path):
+    path = _protocol(tmp_path)
+    protocol = check.load_protocol(path)
+    protocol["items"] = protocol["items"][:1]
+    (tmp_path / "protocol.yaml").write_text(yaml.safe_dump(protocol))
+    check.main(["approve", path])
+    tpr = tmp_path / "setup.tpr"
+    tpr.write_bytes(b"setup")
+    setup = {
+        "system": {"charge": 0, "ions": {"Na+(+1)": 2}, "atom_identity": "a"},
+        "grompp": {"errors": [], "warnings": []},
+        "sources": facts_module._sources([tpr]),
+    }
+    file = tmp_path / "facts.json"
+    file.write_text(json.dumps(setup))
+    assert _statuses(tmp_path, path)[0] == 0
+    run = {
+        "system": {"atom_identity": "a"},
+        "mdp": {"nsteps": 10},
+        "log": {
+            "finished": True,
+            "last_step": 10,
+            "lincs_warnings": 0,
+            "not_finite": False,
+        },
+    }
+    file.write_text(json.dumps(run))
+    assert _statuses(tmp_path, path, "run")[0] == 0
+    file.write_text(json.dumps(run | {"system": {"atom_identity": "b"}}))
+    assert _statuses(tmp_path, path, "run")[1]["fixed/setup-system"] == "mismatch"
+    file.write_text(
+        json.dumps(setup | {"grompp": {"errors": ["failed"], "warnings": []}})
+    )
+    assert _statuses(tmp_path, path)[0] == 1
+    file.write_text(json.dumps(run))
+    assert _statuses(tmp_path, path, "run")[1]["fixed/setup-system"] == "unverified"
+    file.write_text(json.dumps(setup))
+    assert _statuses(tmp_path, path)[0] == 0
+    file.write_text(json.dumps(run))
+    tpr.write_bytes(b"changed")
+    assert _statuses(tmp_path, path, "run")[0] == 1
+
+
+def test_run_diagnostics_detect_mixed_stages_and_preprocessing_failure(tmp_path):
+    log = tmp_path / "eq1.log"
+    log.write_text(
+        "Input Parameters:\n   dt = 0.001\n   ld-seed = 28\n\n"
+        "   Step    Time\n   1000    1.00000\nFinished mdrun\n"
+    )
+    facts = {
+        "mdp": {"dt": 0.002, "ld-seed": 29, "nsteps": 1000},
+        "log": facts_module.describe_log(log),
+        "energy": {},
+        "energy_times": {"first_ps": 0, "last_ps": 1},
+        "grompp": {"warnings": ["warning"], "errors": ["error"]},
+    }
+    rows, _ = check.evaluate({"items": []}, {}, "run", facts)
+    assert {r["id"] for r in rows if r["status"] != "match"} == {
+        "fixed/log-dt",
+        "fixed/log-ld-seed",
+        "fixed/last-ps",
+        "fixed/energy-last-ps",
+        "fixed/grompp-errors",
+        "fixed/grompp-warnings",
+    }
+
+
+def test_time_range_includes_start_time_and_initial_step():
+    facts = {
+        "mdp": {"dt": 0.002, "init-step": 5000, "nsteps": 5000, "tinit": 3},
+        "log": {"last_step": 10000, "last_ps": 23},
+        "energy": {},
+        "energy_times": {"first_ps": 13, "last_ps": 23},
+    }
+    times = [
+        (expected, actual)
+        for name, expected, actual in check.fixed_checks("run", facts)
+        if name.endswith("-ps")
+    ]
+    assert times == [(23, 23), (13, 13), (23, 23)]
+
+
+def test_runner_file_membership_and_integrity(tmp_path):
+    tpr, log, edr, other = [
+        tmp_path / name for name in ("eq1.tpr", "eq1.log", "eq1.edr", "eq2.edr")
+    ]
+    grompp = tmp_path / "eq1.grompp.log"
+    mdrun = tmp_path / "eq1.mdrun.log"
+    xtc = tmp_path / "eq1.xtc"
+    for file in (tpr, log, edr, other, grompp, mdrun, xtc):
+        file.write_bytes(b"data")
+    for kind, files in [
+        ("prepared", [tpr, grompp]),
+        ("outputs", [log, mdrun, edr, xtc]),
+    ]:
+        tpr.with_suffix(f".{kind}.sha256").write_text(
+            "".join(
+                f"{facts_module.fingerprint(file)}  {file.name}\n" for file in files
+            )
+        )
+
+    def errors(energy, trajectory=None):
+        args = SimpleNamespace(
+            tpr=tpr,
+            log=log,
+            energy=energy,
+            mdrun_log=None,
+            grompp_log=None,
+            trajectory=trajectory,
+        )
+        groups = facts_module.runner_inputs(args)
+        sources = [tpr, log, energy, mdrun, grompp, trajectory]
+        return facts_module.verify_run_files(
+            tpr, groups, facts_module._sources([p for p in sources if p and p.exists()])
+        )
+
+    assert errors(edr) == []
+    assert errors(other)
+    assert not errors(edr, xtc)
+    xtc.write_bytes(b"changed")
+    assert errors(edr, xtc)
+    grompp.unlink()
+    assert "missing eq1.grompp.log" in errors(edr)
+    grompp.write_bytes(b"data")
+    edr.write_bytes(b"edit")
+    assert errors(edr)
+    tpr.with_suffix(".outputs.sha256").unlink()
+    assert "missing eq1.outputs.sha256" in errors(edr)
+
+
+@pytest.mark.parametrize("shift", [0, 45])
+def test_leaflets_flag_orientation_against_position_even_across_pbc(shift):
+    def lipid(first, head, tail):
+        positions = np.zeros((3, 3))
+        positions[:, 2] = (np.array([head, tail, tail]) + shift) % 94
+        return SimpleNamespace(
+            names=np.array(["P31", "C1", "C2"]), indices=[first], positions=positions
+        ), "OL-PA-PC"
+
+    fragments = [lipid(0, 28, 45), lipid(3, 66, 49), lipid(6, 41.13, 40.32)]
+    leaves, unknown = facts_module._leaflets(fragments, 94)
+    assert leaves == {side: {"OL-PA-PC": 1} for side in ("upper", "lower", "unknown")}
+    assert unknown == [7]

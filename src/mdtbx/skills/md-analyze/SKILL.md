@@ -46,9 +46,21 @@ additional analysis is welcome but must be labelled as such.
 
    ```bash
    echo Protein | mdtbx cmd gmx convert-tpr -s prd1.tpr -o fitted.tpr
+   mdtbx cmd gmx editconf -f fitted.tpr -o fitted.gro
    ```
 
-   Then `md-check --stage analysis`.
+   Use `fitted.tpr` for `md-check --stage analysis` and `fitted.gro` for
+   MDTraj. For MDTraj PCA, `-sct` and `-scr` must select the same ordered
+   atom and residue names. Check chain and residue correspondence yourself
+   when numbering differs. Fit selections must have matching atom names
+   in order. With `--gmx`, omit `-r`, `-scr` and `-sfr` and pass GROMACS
+   group names to `-sct` and `-sft`. For example, for MDTraj
+   with the fitted TPR coordinates as reference, run
+
+   ```bash
+   mdtbx pca -p fitted.gro -r fitted.gro -t fitted.xtc \
+       -sct protein -scr protein -sft backbone -n 3 -o pca.npy
+   ```
 
 ## Compute
 

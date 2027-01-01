@@ -12,5 +12,4 @@ rvdw                    = 0.9
 coulombtype             = PME
 rcoulomb                = 0.9
 ;
-constraints             = h-bonds
-constraint_algorithm    = LINCS
+constraints             = none

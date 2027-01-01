@@ -96,6 +96,10 @@ msgid "Ending time [ps]"
 msgstr "終了時刻［ps］"
 
 #: ../../../<autoprogram>:1
+msgid "Supply temperature [K] when missing or verify the recorded temperature"
+msgstr "温度［K］の記録がない場合は指定し、記録がある場合は一致を確認する"
+
+#: ../../../<autoprogram>:1
 msgid "Output prefix"
 msgstr "出力prefix"
 

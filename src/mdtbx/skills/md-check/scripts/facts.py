@@ -24,7 +24,6 @@ LIPID21 = {
 CHARMM_LIPID = re.compile(r"[DPSLO][OPSLMAY](PC|PE|PS|PG|PA|PI)$|CHL1$|[PS]SM$|CHOL$")
 HEAD_ATOMS = {"P", "P31", "O1", "O3"}
 MAX_LISTED = 20
-SAMPLED_SIZE = 1 << 26
 
 
 def _run(command, **options):
@@ -141,15 +140,61 @@ def _is_lipid(names):
     return names <= LIPID21 or all(CHARMM_LIPID.search(name) for name in names)
 
 
-def _leaflet(fragment, box):
-    """Tell the leaflet by the head-to-tail direction, which survives wrapping."""
-    heads = fragment.select_atoms("name " + " ".join(sorted(HEAD_ATOMS)))
-    if not len(heads):
-        return "unknown"
-    height = box[2]
-    offsets = fragment.positions[:, 2] - heads.positions[0, 2]
-    offsets -= height * np.round(offsets / height)
-    return "upper" if offsets.mean() < 0 else "lower"
+def _leaflets(fragments, height):
+    """Require head position and orientation to agree across a periodic bilayer."""
+    counts = defaultdict(Counter)
+    unknown = []
+    positions = []
+    for fragment, label in fragments:
+        names = fragment.names
+        heads = np.flatnonzero(np.isin(names, ["P", "P31"]))
+        if not len(heads):
+            heads = np.flatnonzero(np.isin(names, list(HEAD_ATOMS)))
+        if not len(heads):
+            counts["unknown"][label] += 1
+            unknown.append(int(fragment.indices[0]) + 1)
+            continue
+        z = fragment.positions[:, 2]
+        head = float(z[heads[0]])
+        offsets = z - head
+        offsets -= height * np.round(offsets / height)
+        positions.append((fragment, label, head, float(offsets.mean())))
+    if positions:
+        centers = np.array([head + offset for _, _, head, offset in positions])
+        moment = np.mean(np.exp(2j * np.pi * centers / height))
+        midplane = height * np.angle(moment) / (2 * np.pi)
+        for fragment, label, head, offset in positions:
+            side = head - midplane
+            side -= height * round(side / height)
+            if np.isclose(abs(moment), 0) or side * offset >= 0:
+                counts["unknown"][label] += 1
+                unknown.append(int(fragment.indices[0]) + 1)
+            else:
+                counts["upper" if side > 0 else "lower"][label] += 1
+    return {key: dict(value) for key, value in counts.items()}, unknown
+
+
+def _atom_identity(atoms, dump):
+    digest = hashlib.sha256()
+    for field in (
+        atoms.resindices,
+        atoms.resnames,
+        atoms.names,
+        atoms.types,
+        atoms.masses,
+        atoms.charges,
+        atoms.bonds.indices,
+    ):
+        array = np.asarray(field)
+        if array.dtype.kind == "O":
+            array = array.astype(str)
+        digest.update(array.tobytes())
+    # Constraint and restraint changes can renumber the force-field entries.
+    for term in re.findall(
+        r"functype\[\s*\d+\]=((?:LJ_SR|LJ14|ANGLES|PDIHS|PIDIHS),[^\n]*)", dump
+    ):
+        digest.update(" ".join(term.split()).encode())
+    return digest.hexdigest()
 
 
 def describe_system(universe, dump):
@@ -167,16 +212,17 @@ def describe_system(universe, dump):
         else:
             others.append(fragment)
 
-    lipids, leaflets, molecules = Counter(), defaultdict(Counter), []
+    lipids, fragments, molecules = Counter(), [], []
     for fragment in others:
         names = fragment.residues.resnames
         if _is_lipid(set(names)):
             label = "-".join(sorted(names))
             lipids[label] += 1
-            leaflets[_leaflet(fragment, universe.dimensions)][label] += 1
+            fragments.append((fragment, label))
         else:
             molecules.append(fragment)
 
+    leaflets, ambiguous = _leaflets(fragments, universe.dimensions[2])
     volume = float(np.prod(universe.dimensions[:3])) * _box_factor(universe.dimensions)
     solutes = Counter(
         (
@@ -195,6 +241,7 @@ def describe_system(universe, dump):
     ]
     return {
         "atoms": len(atoms),
+        "atom_identity": _atom_identity(atoms, dump),
         "charge": round(charge, 4) + 0.0,
         "box_angstrom": [round(float(value), 3) for value in universe.dimensions],
         "volume_nm3": round(volume / 1000, 4),
@@ -209,7 +256,8 @@ def describe_system(universe, dump):
             for name, count in ions.items()
         },
         "lipids": dict(lipids),
-        "leaflets": {key: dict(value) for key, value in leaflets.items()},
+        "leaflets": leaflets,
+        "unknown_leaflet_first_atoms": ambiguous,
         "solutes": [
             {
                 "count": count,
@@ -288,7 +336,22 @@ def describe_log(path, mdrun_log=None):
     steps = re.findall(r"^\s+Step\s+Time\s*\n\s*(\d+)\s+(\S+)", text, re.MULTILINE)
     version = re.search(r"GROMACS version:\s+(\S+)", text)
     force = re.search(r"Maximum force\s*=\s*(\S+)", text)
+    header = text.partition("Input Parameters:")[2].partition("\n\n")[0]
+    parameters = read_run_parameters(header)
     result = {
+        "parameters": {
+            key: parameters[key]
+            for key in (
+                "integrator",
+                "tinit",
+                "init-step",
+                "dt",
+                "ld-seed",
+                "ref-t",
+                "init-lambda-state",
+            )
+            if key in parameters
+        },
         "finished": "Finished mdrun" in text,
         "version": version[1] if version else None,
         "last_step": int(steps[-1][0]) if steps else None,
@@ -362,17 +425,24 @@ def describe_energy(gmx, path, terms, begin):
     return result
 
 
+def energy_times(gmx, path):
+    process = subprocess.run(
+        [gmx, "check", "-e", str(path)], capture_output=True, text=True, check=True
+    )
+    text = process.stdout + "\n" + process.stderr
+    first = re.search(r"Reading energy frame\s+0\s+time\s+(\S+)", text)
+    last = re.search(r"Last energy frame read\s+\d+\s+time\s+(\S+)", text)
+    return {
+        "first_ps": float(first[1]) if first else None,
+        "last_ps": float(last[1]) if last else None,
+    }
+
+
 def fingerprint(path):
-    """Hash a file, sampling both ends of one too large to read each time."""
-    size = Path(path).stat().st_size
-    digest = hashlib.sha256(str(size).encode())
+    digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
-        if size <= SAMPLED_SIZE:
-            digest.update(stream.read())
-        else:
-            digest.update(stream.read(SAMPLED_SIZE // 2))
-            stream.seek(-SAMPLED_SIZE // 2, 2)
-            digest.update(stream.read())
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
     return digest.hexdigest()
 
 
@@ -381,6 +451,69 @@ def _sources(paths):
         {"path": str(Path(path).resolve()), "fingerprint": fingerprint(path)}
         for path in paths
     ]
+
+
+def runner_inputs(args):
+    if not args.tpr:
+        return None
+    base = Path(args.tpr).resolve()
+    if not any(
+        base.with_suffix(f".{kind}.sha256").exists()
+        for kind in ("prepared", "outputs", "inputs")
+    ):
+        return None
+    groups = {"prepared": {"tpr": args.tpr}, "outputs": {}}
+    if args.log:
+        groups["outputs"]["log"] = args.log
+        for attr, suffix, key in (
+            ("grompp_log", "grompp.log", "prepared"),
+            ("mdrun_log", "mdrun.log", "outputs"),
+        ):
+            path = base.with_suffix("." + suffix)
+            if not getattr(args, attr) and path.is_file():
+                setattr(args, attr, str(path))
+            groups[key][suffix] = getattr(args, attr)
+    if args.energy:
+        groups["outputs"]["edr"] = args.energy
+    if args.trajectory:
+        trajectory = Path(args.trajectory)
+        if (
+            trajectory.stem == base.stem
+            or trajectory.with_suffix(".outputs.sha256").exists()
+        ):
+            groups["outputs"][trajectory.suffix.lstrip(".")] = args.trajectory
+    return groups if groups["outputs"] else None
+
+
+def verify_run_files(tpr, groups, sources):
+    """Check the supplied files against the runner's recorded paths and hashes."""
+    base = Path(tpr).resolve()
+    manifests = {key: base.with_suffix(f".{key}.sha256") for key in groups}
+    hashes = {item["path"]: item["fingerprint"] for item in sources}
+    problems = []
+    for key, path in manifests.items():
+        if not path.is_file():
+            problems.append(f"missing {path.name}")
+            continue
+        sources.extend(_sources([path]))
+        entries = {}
+        for line in path.read_text().splitlines():
+            digest, _, name = line.partition("  ")
+            if not re.fullmatch("[0-9a-f]{64}", digest) or not name or name in entries:
+                problems.append(f"invalid {path.name}")
+                break
+            entries[name] = digest
+        for suffix, supplied in groups[key].items():
+            expected = base.with_suffix("." + suffix)
+            if not supplied:
+                problems.append(f"missing {expected.name}")
+                continue
+            actual = Path(supplied).resolve()
+            if actual != expected or entries.get(expected.name) != hashes[str(actual)]:
+                problems.append(
+                    f"{actual.name} does not match {expected.name} in {path.name}"
+                )
+    return problems
 
 
 def main():
@@ -406,6 +539,7 @@ def main():
         parser.error("--trajectory needs --tpr")
     if args.mdrun_log and not args.log:
         parser.error("--mdrun-log needs --log")
+    groups = runner_inputs(args)
     facts = {}
     if args.tpr:
         import MDAnalysis
@@ -427,6 +561,7 @@ def main():
         facts["grompp"] = describe_grompp(args.grompp_log)
     if args.energy:
         facts["energy"] = describe_energy(args.gmx, args.energy, args.terms, args.begin)
+        facts["energy_times"] = energy_times(args.gmx, args.energy)
     inputs = [
         args.tpr,
         args.trajectory,
@@ -439,6 +574,8 @@ def main():
     if not inputs:
         parser.error("nothing to inspect")
     facts["sources"] = _sources(inputs)
+    if groups:
+        facts["runner_errors"] = verify_run_files(args.tpr, groups, facts["sources"])
 
     text = json.dumps(facts, indent=2, ensure_ascii=False)
     if args.output:

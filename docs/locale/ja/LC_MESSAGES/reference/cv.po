@@ -48,12 +48,16 @@ msgid "Trajectory file (.xtc, .trr)"
 msgstr "トラジェクトリファイル（.xtc、.trr）"
 
 #: ../../../<autoprogram>:1
-msgid "Reference structure file (.gro, .pdb)"
-msgstr "参照構造ファイル（.gro、.pdb）"
+msgid "Reference structure (.gro, .pdb), required for MDTraj only"
+msgstr "参照構造ファイル（.gro、.pdb）。MDTraj の場合のみ必須"
 
 #: ../../../<autoprogram>:1
 msgid "Selection for trajectory (MDtraj Atom selection language)"
 msgstr "trajectory用selection（MDTraj原子選択言語）"
+
+#: ../../../<autoprogram>:1
+msgid "Reference atoms corresponding to --selection_cal_trj, in the same order (MDTraj)"
+msgstr "--selection_cal_trj と同じ順序で対応する参照構造の原子（MDTraj）"
 
 #: ../../../<autoprogram>:1
 msgid "Selection for reference (MDtraj Atom selection language)"

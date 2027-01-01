@@ -34,8 +34,9 @@ Ask about **bold** items; propose the others with a reason.
 - **Temperature** (templates: 310 K), pressure 1 bar
 - Equilibration: six restrained stages in the templates
 - **Production length, number of independent replicas**, output interval
-- Constraints on bonds to hydrogen with a 2 fs step; a longer step needs
-  hydrogen mass repartitioning and approval
+- Membrane minimization keeps position restraints and uses `constraints = none`.
+- Constrain bonds to hydrogen during dynamics with a 2 fs step. A longer
+  step needs hydrogen mass repartitioning and approval.
 
 ## Analysis
 

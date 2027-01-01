@@ -109,3 +109,19 @@ def test_ensemble_temperature_follows_the_reference(dump):
         dump[name] = text.replace("grp", f"   ensemble-temperature = {value}\ngrp")
     assert compare.main(["a.tpr", "b.tpr", "--expect", "ref-t"]) == 0
     assert compare.main(["a.tpr", "b.tpr"]) == 1
+
+
+@pytest.mark.parametrize(
+    "kb,free_energy,status", [(1200, "no", 0), (900, "no", 1), (1200, "yes", 1)]
+)
+def test_derived_umbrella_spring_must_follow_k(dump, kb, free_energy, status):
+    for i, k in enumerate([1000, 1000, 1200]):
+        body = PULL.format(init=0.38 + 0.02 * i, k=k, other=1)
+        if i == 2:
+            body = body.replace("kB                             = 1200", f"kB = {kb}")
+        dump[str(i)] = DUMP.format(seed=i, cutoff=0.9, state=0).replace(
+            "grpopts:", f"   free-energy = {free_energy}\n" + body
+        )
+    assert (
+        compare.main([*dump, "--expect", "pull-coord1-init", "pull-coord1-k"]) == status
+    )

@@ -7,6 +7,7 @@ Exits with 1 otherwise.
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,14 @@ def main(argv=None):
         parameters.append(found)
     found = differences(parameters)
     derived = {name for name, source in DERIVED.items() if source in args.expect}
+    for name in args.expect:
+        if re.fullmatch(r"pull-coord\d+-k", name) and all(
+            name in item
+            and item.get(name + "B") == item[name]
+            and str(item.get("free-energy", "no")).lower() in {"no", "false"}
+            for item in parameters
+        ):
+            derived.add(name + "B")
     unexpected = sorted(set(found) - set(args.expect) - IGNORED - derived)
     # grompp derives the pair-list radius unless the tolerance is negative.
     if all(item.get("verlet-buffer-tolerance", -1) > 0 for item in parameters):

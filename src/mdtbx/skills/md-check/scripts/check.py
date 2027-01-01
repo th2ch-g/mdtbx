@@ -1,8 +1,8 @@
 """Compare an approved protocol with what was actually built, run, or measured.
 
   check.py approve  protocol.yaml
-  check.py evidence protocol.yaml ID --actual VALUE --command CMD --file FILE
-  check.py decide   protocol.yaml ID --actual VALUE --reason TEXT
+  check.py evidence protocol.yaml ID --facts FILE --actual VALUE --command CMD --file FILE
+  check.py decide   protocol.yaml ID --facts FILE --actual VALUE --reason TEXT
   check.py run      protocol.yaml --stage STAGE --facts facts.json
 
 Run `approve` and `decide` only after the user has answered. Any difference
@@ -24,14 +24,6 @@ from facts import fingerprint
 
 STAGES = ("setup", "run", "analysis")
 PHASES = ("minimization", "equilibration", "production")
-RUN_CHECKS = {
-    "fixed/finished",
-    "fixed/finite",
-    "fixed/lincs-warnings",
-    "fixed/constraint-failures",
-    "fixed/maximum-force",
-    "fixed/last-step",
-}
 SOURCES = {"user", "default", "agent"}
 RESOLVED = {"match", "accepted"}
 # gmx dump prints six significant digits.
@@ -178,17 +170,22 @@ def _is_number(value):
 
 def fixed_checks(stage, facts):
     """Yield the checks every calculation needs: (id, expected, actual)."""
+    if "runner_errors" in facts:
+        yield "runner-files", [], facts["runner_errors"]
+    if stage == "setup" or stage == "run" and "grompp" in facts:
+        for kind in ("errors", "warnings"):
+            yield f"grompp-{kind}", [], lookup(facts, f"grompp/{kind}")
     if stage == "setup":
         charge = lookup(facts, "system/charge")
         yield "charge", 0, None if charge is None else _snap(charge)
-        for kind in ("errors", "warnings"):
-            messages = lookup(facts, f"grompp/{kind}")
-            yield f"grompp-{kind}", [], messages
         unknown = lookup(facts, "system/leaflets/unknown")
         if unknown:
             yield "leaflets", "every lipid assigned", unknown
     elif stage == "run":
         parameters = facts.get("mdp") or {}
+        for key, value in (lookup(facts, "log/parameters") or {}).items():
+            if key in parameters:
+                yield f"log-{key}", parameters[key], value
         minimization = str(parameters.get("integrator")) in {"steep", "cg", "l-bfgs"}
         yield "finished", True, lookup(facts, "log/finished")
         yield "finite", False, lookup(facts, "log/not_finite")
@@ -205,6 +202,20 @@ def fixed_checks(stage, facts):
             steps = parameters.get("nsteps")
             total = None if steps is None else steps + parameters.get("init-step", 0)
             yield "last-step", total, lookup(facts, "log/last_step")
+            if total is not None and "dt" in parameters:
+                start = (
+                    parameters.get("tinit", 0)
+                    + parameters.get("init-step", 0) * parameters["dt"]
+                )
+                end = parameters.get("tinit", 0) + total * parameters["dt"]
+                yield "last-ps", end, lookup(facts, "log/last_ps")
+                if "energy" in facts:
+                    yield (
+                        "energy-first-ps",
+                        start,
+                        lookup(facts, "energy_times/first_ps"),
+                    )
+                    yield "energy-last-ps", end, lookup(facts, "energy_times/last_ps")
     else:
         for name in ("repeated_or_backward", "gaps"):
             yield f"trajectory-{name}", 0, lookup(facts, f"trajectory/{name}")
@@ -225,14 +236,23 @@ def stale_sources(sources):
     return stale
 
 
-def _judge(name, expected, actual, record):
+def _judge(name, expected, actual, record, *, allow_exception=True):
     if actual is None or expected is None:
         status = "unverified"
+    elif name in {"fixed/last-ps", "fixed/energy-first-ps", "fixed/energy-last-ps"}:
+        # mdrun prints five decimals and gmx check prints three.
+        precision = 0.000005 if name == "fixed/last-ps" else 0.0005
+        status = (
+            "match"
+            if _is_number(actual) and abs(actual - expected) <= precision
+            else "mismatch"
+        )
     else:
         status = "match" if agrees(expected, actual) else "mismatch"
     decision = record["decisions"].get(name)
     if (
         status == "mismatch"
+        and allow_exception
         and decision
         and decision["expected"] == json.loads(_as_json(expected))
         and decision["actual"] == json.loads(_as_json(actual))
@@ -241,7 +261,14 @@ def _judge(name, expected, actual, record):
     return status
 
 
-def _run_record(protocol, record, facts, phase):
+def _scope(protocol, record, stage, facts, phase):
+    if stage != "run":
+        if phase is not None:
+            raise ProtocolError("--phase applies only to run items")
+        return record.setdefault("stages", {}).setdefault(
+            _items_hash([stage, facts]),
+            {"stage": stage, "evidence": {}, "decisions": {}},
+        )
     if phase is None and any("phase" in item for item in protocol["items"]):
         raise ProtocolError("specify --phase for this protocol")
     integrator = lookup(facts, "mdp/integrator")
@@ -256,12 +283,22 @@ def _run_record(protocol, record, facts, phase):
 
 
 def evaluate(protocol, record, stage, facts, phase=None):
-    if stage == "run":
-        record = _run_record(protocol, record, facts, phase)
-    elif phase is not None:
-        raise ProtocolError("--phase applies only to --stage run")
     rows = []
     stale = stale_sources(facts.get("sources", []))
+    if stage == "run" and any(item["stage"] == "setup" for item in protocol["items"]):
+        identity = lookup(facts, "system/atom_identity")
+        verified = record.get("verified_setups", {})
+        stale.extend(stale_sources(verified.get(identity, [])))
+        rows.append(
+            (
+                "fixed/setup-system",
+                "code",
+                True,
+                identity in verified if identity and verified else None,
+                "fixed",
+            )
+        )
+    record = _scope(protocol, record, stage, facts, phase)
     for name, expected, actual in fixed_checks(stage, facts):
         name = f"fixed/{name}"
         rows.append((name, "code", expected, actual, "fixed"))
@@ -288,7 +325,14 @@ def evaluate(protocol, record, stage, facts, phase=None):
             "source": source,
             "expected": expected,
             "actual": actual,
-            "status": _judge(name, expected, actual, record),
+            "status": _judge(
+                name,
+                expected,
+                actual,
+                record,
+                allow_exception=how != "user"
+                and name not in {"fixed/setup-system", "fixed/runner-files"},
+            ),
         }
         for name, how, expected, actual, source in rows
     ]
@@ -389,7 +433,7 @@ def main(argv=None):
             command.add_argument(
                 "--phase", choices=PHASES, help="Which part of the run to check"
             )
-            command.add_argument("--facts", required=action == "run")
+            command.add_argument("--facts", required=True)
         if action == "run":
             command.add_argument("--stage", choices=STAGES, required=True)
             command.add_argument("-o", "--output", help="write the results as JSON")
@@ -406,10 +450,15 @@ def main(argv=None):
                 for item in protocol["items"]
                 if before.get(item["id"]) == _items_hash(item)
             }
-            for key in ("evidence", "decisions", "runs"):
+            for key in ("evidence", "decisions", "runs", "stages"):
                 if record.get(key):
                     previous[key] = copy.deepcopy(record[key])
-            for scope in [record, *record.get("runs", {}).values()]:
+            record.pop("verified_setups", None)
+            for scope in [
+                record,
+                *record.get("runs", {}).values(),
+                *record.get("stages", {}).values(),
+            ]:
                 for key in ("evidence", "decisions"):
                     scope[key] = {k: v for k, v in scope[key].items() if k in unchanged}
         record["approvals"].append(
@@ -430,19 +479,31 @@ def main(argv=None):
         item = next((i for i in protocol["items"] if i["id"] == args.id), None)
         if not fixed and item is None:
             raise ProtocolError(f"unknown item: {args.id}")
-        scope = record
-        if args.id in RUN_CHECKS or (item and item["stage"] == "run"):
-            if not args.facts:
-                raise ProtocolError(
-                    "--facts is required for run evidence and decisions"
-                )
-            facts = json.loads(Path(args.facts).read_text())
-            scope = _run_record(protocol, record, facts, args.phase)
-            if item and "phase" in item and item["phase"] != args.phase:
+        facts = json.loads(Path(args.facts).read_text())
+        if stale_sources(facts.get("sources", [])):
+            raise ProtocolError("facts have changed or missing sources")
+        if fixed:
+            stage = (
+                "run"
+                if args.phase or "log" in facts
+                else "analysis"
+                if "trajectory" in facts
+                else "setup"
+            )
+            if (
+                args.id
+                not in {f"fixed/{name}" for name, _, _ in fixed_checks(stage, facts)}
+                or args.id == "fixed/runner-files"
+            ):
+                raise ProtocolError(f"unknown or non-waivable check: {args.id}")
+        else:
+            stage = item["stage"]
+            if "phase" in item and item["phase"] != args.phase:
                 raise ProtocolError(f"{args.id} belongs to phase {item['phase']}")
-        elif args.phase or args.facts:
-            raise ProtocolError(
-                "--facts and --phase apply only to run evidence and decisions"
+        scope = _scope(protocol, record, stage, facts, args.phase)
+        if stage == "setup":
+            record.get("verified_setups", {}).pop(
+                lookup(facts, "system/atom_identity"), None
             )
         entry = {"date": _today(), "actual": yaml.safe_load(args.actual)}
         if args.action == "evidence":
@@ -476,6 +537,17 @@ def main(argv=None):
     results, stale = evaluate(protocol, record, args.stage, facts, args.phase)
     show(results)
     open_items = [row["id"] for row in results if row["status"] not in RESOLVED]
+    if args.stage == "setup":
+        identity = lookup(facts, "system/atom_identity")
+        verified = record.setdefault("verified_setups", {})
+        if identity:
+            verified.pop(identity, None)
+            if not stale and not open_items:
+                scope = _scope(protocol, record, "setup", facts, None)
+                verified[identity] = list(facts.get("sources", []))
+                for evidence in scope["evidence"].values():
+                    verified[identity].extend(evidence["files"])
+        save_record(args.protocol, record)
     if args.output:
         payload = {"stage": args.stage, "results": results, "stale": stale}
         if args.phase:

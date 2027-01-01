@@ -26,9 +26,10 @@ With pressure coupling, use the same barostat and pressure everywhere.
        -o hot.top --require-update
    ```
 
-3. For replica i of N, λ_i = T_min / T_i with
-   T_i = T_min (T_max / T_min)^(i/(N−1)):
-   `plumed partial_tempering LAMBDA < hot.top > rep_i/gmx.top`.
+3. Number replicas i = 1 through N, with N ≥ 2. Use λ_i = T_min / T_i
+   and T_i = T_min (T_max / T_min)^((i−1)/(N−1)).
+   Run `plumed partial_tempering "$lambda" < hot.top > "rep${i}/gmx.top"`
+   with that scale. Check that rep1 uses λ = 1 and repN uses T_min / T_max.
 4. `gmx_mpi grompp` with the same MDP for all: every replica runs at T_min.
    A charged hot region gives a net-charge warning for λ < 1; report it.
 

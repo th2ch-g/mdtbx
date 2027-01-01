@@ -15,10 +15,22 @@ pytestmark = pytest.mark.skipif(not GROMACS, reason="Set MDTBX_TEST_GROMACS")
 
 
 def run(command, directory, environment=None, check=True):
+    env = os.environ.copy()
+    for key in (
+        "SLURM_SUBMIT_DIR",
+        "SYSTEM_DIR",
+        "OMP_NUM_THREADS",
+        "STOP_AFTER",
+        "PRODUCTION_SEGMENTS",
+        "PRODUCTION_PREFIX",
+        "MAXWARN",
+        "MINIMIZATION_GROMACS_BIN",
+    ):
+        env.pop(key, None)
     return subprocess.run(
         command,
         cwd=directory,
-        env={**os.environ, **(environment or {})},
+        env={**env, **(environment or {})},
         text=True,
         capture_output=True,
         check=check,
@@ -159,6 +171,32 @@ def test_review_boundary_and_interrupted_minimization(tmp_path):
     assert (tmp_path / "mini.gro").exists()
     assert (tmp_path / "eq1.outputs.sha256").exists()
     assert not (tmp_path / "eq2.tpr").exists()
+
+
+def test_nested_include_is_verified_on_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("SLURM_SUBMIT_DIR", str(tmp_path.parent))
+    monkeypatch.setenv("OMP_NUM_THREADS", "8")
+    prepare(tmp_path, True)
+    nested = tmp_path / "toppar"
+    nested.mkdir()
+    (tmp_path / "restraints.itp").rename(nested / "atoms.itp")
+    (tmp_path / "restraints.itp").write_text('#include "toppar/atoms.itp"\n')
+    environment = {
+        "GROMACS_BIN": GROMACS,
+        "SLURM_JOB_ID": "native-test",
+        "STOP_AFTER": "eq1",
+    }
+    command = ["bash", "run_slurm.sh"]
+    run(command, tmp_path, environment)
+    assert run(command, tmp_path, environment).stdout.count("checksums verified") == 2
+    (nested / "atoms.itp").write_text("[ position_restraints ]\n1 1 200 200 200\n")
+    changed = run(command, tmp_path, environment, check=False)
+    assert changed.returncode != 0
+    assert "Inputs changed" in changed.stderr
+    (nested / "atoms.itp").unlink()
+    missing = run(command, tmp_path, environment, check=False)
+    assert missing.returncode != 0
+    assert "Cannot resolve include" in missing.stderr
 
 
 def test_native_unconverged_minimization_is_not_complete(tmp_path):

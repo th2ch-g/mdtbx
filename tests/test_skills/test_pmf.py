@@ -14,6 +14,91 @@ import pmf  # noqa: E402
 KT = pmf.GAS_CONSTANT * 300
 
 
+@pytest.fixture
+def reus(tmp_path, monkeypatch):
+    rng = np.random.default_rng(21)
+    tprs, inputs, files = [], [], []
+    for i, center in enumerate([0.38, 0.40]):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        (folder / "index.ndx").write_text("[ X ]\n1\n[ Y ]\n2\n")
+        path = folder / "plumed.dat"
+        path.write_text(
+            "a: GROUP NDX_FILE=index.ndx NDX_GROUP=X\n"
+            "b: GROUP NDX_FILE=index.ndx NDX_GROUP=Y\n"
+            "d: DISTANCE ATOMS=a,b\n"
+            f"r: RESTRAINT ARG=d AT={center} KAPPA=1000\n"
+            "PRINT ARG=d,r.bias STRIDE=20 FILE=COLVAR\n"
+        )
+        values = rng.normal(center, 0.045, 300)
+        sample = folder / f"COLVAR.{i}"
+        sample.write_text(
+            "#! FIELDS time d r.bias\n"
+            + "".join(
+                f"{time:.6f} {v:.6f} {500 * (v - center) ** 2:.6f}\n"
+                for time, v in enumerate(values)
+            )
+        )
+        tprs.append(str(folder / "run.tpr"))
+        inputs.append(str(path))
+        files.append(str(sample))
+    monkeypatch.setattr(
+        pmf.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(stdout="  ref-t:  300\n"),
+    )
+    return [
+        "--tpr",
+        *tprs,
+        "--plumed",
+        *inputs,
+        "--colvar",
+        *files,
+        "-b",
+        "5",
+        "--bins",
+        "8",
+        "-o",
+        str(tmp_path / "output.csv"),
+    ]
+
+
+def test_plumed_reus_profile(reus, tmp_path):
+    assert pmf.main(reus) == 0
+    data = np.loadtxt(tmp_path / "output.csv", delimiter=",", skiprows=1)
+    assert data.shape[1] == 3 and np.isfinite(data).all()
+    assert data[:, 1].min() == 0
+
+
+def test_colvar_from_another_window_fails(reus):
+    i = reus.index("--colvar") + 1
+    reus[i], reus[i + 1] = reus[i + 1], reus[i]
+    with pytest.raises(ValueError, match="bias does not match"):
+        pmf.main(reus)
+
+
+def test_reus_rejects_group_changes(reus, tmp_path):
+    (tmp_path / "1/index.ndx").write_text("[ X ]\n3\n[ Y ]\n2\n")
+    with pytest.raises(SystemExit, match="index files differ"):
+        pmf.main(reus)
+
+
+def test_reus_rejects_other_bias(reus, tmp_path):
+    with (tmp_path / "1/plumed.dat").open("a") as f:
+        f.write("second: RESTRAINT ARG=d AT=0.3 KAPPA=10\n")
+    with pytest.raises(ValueError, match="Unsupported PLUMED action"):
+        pmf.main(reus)
+
+
+def test_reus_restart_requires_ordered_samples(reus, tmp_path):
+    source = tmp_path / "0/plumed.dat"
+    source.write_text("RESTART\n" + source.read_text())
+    with (tmp_path / "0/COLVAR.0").open("a") as handle:
+        handle.write("#! FIELDS time d r.bias\n0 0.38 0\n")
+    with pytest.raises(ValueError, match="unordered"):
+        pmf.main(reus)
+
+
 def draw(energy, grid, window, count, rng, unit=1.0, periodic=False):
     bias = (
         0.5 * window["k"] * (pmf.offset(grid, window["center"], periodic) * unit) ** 2

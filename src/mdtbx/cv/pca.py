@@ -34,6 +34,21 @@ def _per_atom_metadata(topology, atom_indices):
     return atom_names, residue_ids, residue_names, chain_ids
 
 
+def _corresponding_atoms(trj, ref, selection, reference, group):
+    label = f"selection_{group}"
+    atoms = select_atom_indices(trj, selection, label=f"{label}_trj")
+    other = select_atom_indices(ref, reference, label=f"{label}_ref")
+    if atoms.size != other.size or any(
+        trj.atom(i).name != ref.atom(j).name
+        or (group == "cal" and trj.atom(i).residue.name != ref.atom(j).residue.name)
+        for i, j in zip(atoms, other)
+    ):
+        raise ValueError(
+            f"{label}_trj and {label}_ref must select matching atoms in the same order"
+        )
+    return atoms, other
+
+
 def _save_pca_npz(
     output_npz,
     pc,
@@ -64,11 +79,15 @@ def _save_pca_npz(
         unit_scale_to_angstrom=10.0,
         topology_path=args.topology,
         trajectory_path=args.trajectory,
-        reference_path=args.reference,
+        reference_path=args.topology if args.gmx else args.reference,
         selection_cal_trj=args.selection_cal_trj,
-        selection_cal_ref=args.selection_cal_ref,
+        selection_cal_ref=args.selection_cal_trj
+        if args.gmx
+        else args.selection_cal_ref,
         selection_fit_trj=args.selection_fit_trj,
-        selection_fit_ref=args.selection_fit_ref,
+        selection_fit_ref=args.selection_fit_trj
+        if args.gmx
+        else args.selection_fit_ref,
     )
     LOGGER.info(f"Saved PCA metadata to {output_path}")
 
@@ -163,8 +182,7 @@ def add_subcmd(subparsers):
         "-r",
         "--reference",
         type=str,
-        required=True,
-        help="Reference structure file (.gro, .pdb)",
+        help="Reference structure (.gro, .pdb), required for MDTraj only",
     )
     parser.add_argument(
         "-sct",
@@ -177,8 +195,7 @@ def add_subcmd(subparsers):
         "-scr",
         "--selection_cal_ref",
         type=str,
-        required=True,
-        help="Selection for reference (MDtraj Atom selection language)",
+        help="Reference atoms corresponding to --selection_cal_trj, in the same order (MDTraj)",
     )
     parser.add_argument(
         "-sft",
@@ -223,14 +240,12 @@ def add_subcmd(subparsers):
 def run(args):
     if args.n_components < 1:
         raise ValueError("--n_components must be positive")
-    if args.selection_fit_ref is None:
-        args.selection_fit_ref = args.selection_fit_trj
-
     if args.gmx:
-        LOGGER.warning(
-            "The GROMACS backend fits to --topology; --reference, "
-            "--selection_cal_ref and --selection_fit_ref are ignored"
-        )
+        if args.reference or args.selection_cal_ref or args.selection_fit_ref:
+            LOGGER.warning(
+                "The GROMACS backend fits to --topology; --reference, "
+                "--selection_cal_ref and --selection_fit_ref are ignored"
+            )
         with tempfile.TemporaryDirectory(prefix="mdtbx-pca-", dir=".") as temp_dir:
             temp_path = Path(temp_dir)
             eigenvalue_path = temp_path / "eigenval.xvg"
@@ -307,30 +322,34 @@ def run(args):
                     args,
                 )
     else:
-        # mdtraj
+        if not args.reference or not args.selection_cal_ref:
+            raise ValueError("MDTraj requires --reference and --selection_cal_ref")
+        if args.selection_fit_ref is None:
+            args.selection_fit_ref = args.selection_fit_trj
         import mdtraj as md
         from sklearn.decomposition import PCA
 
         trj = md.load(args.trajectory, top=args.topology)
         ref = md.load(args.reference)[0]
-        atom_indices_fit_trj = select_atom_indices(
-            trj.topology, args.selection_fit_trj, label="selection_fit_trj"
+        atom_indices_cal, _ = _corresponding_atoms(
+            trj.topology,
+            ref.topology,
+            args.selection_cal_trj,
+            args.selection_cal_ref,
+            "cal",
         )
-        atom_indices_fit_ref = select_atom_indices(
-            ref.topology, args.selection_fit_ref, label="selection_fit_ref"
+        atom_indices_fit_trj, atom_indices_fit_ref = _corresponding_atoms(
+            trj.topology,
+            ref.topology,
+            args.selection_fit_trj,
+            args.selection_fit_ref,
+            "fit",
         )
-        if atom_indices_fit_trj.size != atom_indices_fit_ref.size:
-            raise ValueError(
-                "selection_fit_trj and selection_fit_ref must have same size"
-            )
         trj.superpose(
             ref,
             0,
             atom_indices=atom_indices_fit_trj,
             ref_atom_indices=atom_indices_fit_ref,
-        )
-        atom_indices_cal = select_atom_indices(
-            trj.topology, args.selection_cal_trj, label="selection_cal_trj"
         )
         max_components = min(trj.n_frames, atom_indices_cal.size * 3)
         if args.n_components > max_components:

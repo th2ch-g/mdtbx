@@ -95,6 +95,7 @@ if $CHECK_ONLY; then
             segments * steps * dt / 1000}' "${SYSTEM_DIR}/prd.mdp"
     echo "GROMACS (not started by this check): $GROMACS_BIN"
     echo "CPU minimization: $MINIMIZATION_GROMACS_BIN"
+    echo "grompp warning limit: $MAXWARN"
     ! grep -q '^#SBATCH .*CHANGE_ME' "$SCRIPT_FILE" ||
         echo "WARNING: an #SBATCH line still contains CHANGE_ME"
     echo "This script does not submit itself. Use sbatch only after reviewing it."
@@ -162,13 +163,36 @@ validate_stage() {
     fi
 }
 
-# Canonical setup writes a self-contained topology and its restraint includes here.
+hash_topology() {
+    local path include target
+    path="$(realpath -e -- "$1")" || fail "Cannot resolve topology: $1"
+    [[ -z "${seen[$path]+yes}" ]] || return 0
+    seen["$path"]=1
+    sha256sum -- "$path" | awk '{print $1}' || fail "Cannot hash $path"
+    local directives
+    directives="$(awk '/^[[:space:]]*#[[:space:]]*include([[:space:]<"]|$)/ {print}' "$path")" ||
+        fail "Cannot read includes: $path"
+    [[ -n "$directives" ]] || return 0
+    while IFS= read -r include; do
+        [[ "$include" =~ $include_pattern ]] || fail "Unsupported include in $path: $include"
+        target="${BASH_REMATCH[1]}"
+        if [[ "$target" != /* && -f "${path%/*}/$target" ]]; then
+            target="${path%/*}/$target"
+        fi
+        [[ -f "$target" ]] || fail "Cannot resolve include $target in $path"
+        hash_topology "$target" || return 1
+    done <<< "$directives"
+}
+
 stage_fingerprint() {
     local file
+    local -A seen=()
+    local include_pattern='^[[:space:]]*#[[:space:]]*include[[:space:]]*["<]([^">]+)[">]'
     {
-        for file in "$@" gmx.top index.ndx ./*.itp; do
+        hash_topology gmx.top || exit 1
+        for file in "$@" index.ndx ./*.itp; do
             [[ -f "$file" ]] || continue
-            sha256sum "$file" | awk '{print $1}'
+            sha256sum -- "$file" | awk '{print $1}' || exit 1
         done
         printf 'maxwarn=%s\n' "$MAXWARN"
         sed -E '
