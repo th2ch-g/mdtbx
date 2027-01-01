@@ -27,6 +27,7 @@ jobs:
           pixi-version: v0.70.1
           frozen: true
           cache: true
+          cache-key: pixi-test-ubuntu-24.04-
 
       - name: Check formatting
         run: pixi run ruff format --check --force-exclude
