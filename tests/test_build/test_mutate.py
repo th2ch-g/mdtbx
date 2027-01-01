@@ -35,6 +35,7 @@ class TestMutateRun:
         pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        pymol_cmd.count_atoms.return_value = 0
 
         mutate.run(self._make_args(structure, tmp_path / "mutated"))
 
@@ -70,6 +71,7 @@ class TestMutateRun:
         pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        pymol_cmd.count_atoms.return_value = 0
 
         args = self._make_args(structure, tmp_path / "mutated.pdb")
         args.output_prefix = str(tmp_path / "prefix")
@@ -87,6 +89,7 @@ class TestMutateRun:
         pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        pymol_cmd.count_atoms.return_value = 0
         structure = tmp_path / "input.pdb"
         structure.write_text("MODEL\nENDMDL\n")
         args = self._make_args(structure, tmp_path / "out.pdb")
@@ -111,6 +114,7 @@ class TestMutateRun:
         pymol_cmd.count_states.return_value = 3
         monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
         monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        pymol_cmd.count_atoms.return_value = 0
         structure = tmp_path / "input.pdb"
         structure.write_text("MODEL\nENDMDL\n")
         args = self._make_args(structure, tmp_path / "out.pdb")
@@ -118,4 +122,39 @@ class TestMutateRun:
 
         with pytest.raises(ValueError, match=message):
             mutate.run(args)
+        pymol_cmd.save.assert_not_called()
+
+    def test_partial_residue_selection_is_refused(self, tmp_path, monkeypatch):
+        from mdtbx.build import mutate
+
+        structure = tmp_path / "input.pdb"
+        structure.write_text("MODEL\nENDMDL\n")
+        pymol_cmd = MagicMock()
+        pymol_cmd.count_atoms.return_value = 4
+        monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
+        monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+
+        with pytest.raises(ValueError, match="whole residue"):
+            mutate.run(self._make_args(structure, tmp_path / "out.pdb"))
+        pymol_cmd.save.assert_not_called()
+
+    def test_a_cap_removed_by_the_wizard_stops_the_command(self, tmp_path, monkeypatch):
+        from mdtbx.build import mutate
+
+        structure = tmp_path / "input.pdb"
+        structure.write_text("MODEL\nENDMDL\n")
+        residues = [
+            {("t", "", "A", "1", "ACE"), ("t", "", "A", "2", "ALA")},
+            {("t", "", "A", "2", "VAL")},
+        ]
+        pymol_cmd = MagicMock()
+        pymol_cmd.count_atoms.return_value = 0
+        pymol_cmd.get_names.return_value = ["target", "mutation"]
+        pymol_cmd.count_states.return_value = 1
+        monkeypatch.setattr(mutate, "pymol_cmd", pymol_cmd)
+        monkeypatch.setattr(mutate, "_count_selected_residues", lambda _: 1)
+        monkeypatch.setattr(mutate, "_residues", lambda _: residues.pop(0))
+
+        with pytest.raises(ValueError, match="A/1/ACE"):
+            mutate.run(self._make_args(structure, tmp_path / "out.pdb"))
         pymol_cmd.save.assert_not_called()

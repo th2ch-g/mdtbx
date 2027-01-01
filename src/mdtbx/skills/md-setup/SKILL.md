@@ -16,7 +16,8 @@ intermediates until the checks pass. Look up arguments with
    `mdtbx addace`, `mdtbx addnme` for termini that are not native, and
    `mdtbx find_bond -s in.pdb -o bonds.txt -op out.pdb` for disulfides
    (renames CYS to CYX; pass `bonds.txt` lines to `--addpostcmd`).
-   Point mutations: `mdtbx mutate` (least strained rotamer unless `--rotamer N`).
+   Point mutations: `mdtbx mutate` (least strained rotamer unless `--rotamer N`);
+   mutate before capping, because the wizard deletes a cap bonded to the residue.
 2. **Ligand or modified residue.** See `references/parameters.md`.
 3. **Solvate** (Å, mol/L; see `md-plan` for how ions are counted):
 
