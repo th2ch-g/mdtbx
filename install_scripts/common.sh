@@ -158,12 +158,18 @@ cleanup() {
         [[ -z "$WORK" ]] || rm -rf -- "$WORK"
     else
         if [[ -n "$LOCK" ]]; then
-            if $EMPTY_PREFIX; then
+            # Another installer may have finished inside this prefix meanwhile.
+            local nested
+            nested="$(find "${PREFIX:?}" -mindepth 2 -name mdtbx-install.txt -print -quit)"
+            if [[ -n "$nested" ]]; then
+                row "prefix" "kept: it now holds $(dirname "$nested")" >&2
+            elif $EMPTY_PREFIX; then
                 find "${PREFIX:?}" -mindepth 1 -delete
+                row "prefix" "incomplete install removed" >&2
             else
                 rm -rf -- "${PREFIX:?}"
+                row "prefix" "incomplete install removed" >&2
             fi
-            row "prefix" "incomplete install removed" >&2
         fi
         [[ -z "$WORK" ]] || row "build kept" "$WORK (delete it after reading the logs)" >&2
     fi
@@ -310,16 +316,30 @@ fetch_commit() {
     fi
 }
 
+# The record must never abort the install: every lookup may fail on some host.
+cpu_name() {
+    if [[ -r /proc/cpuinfo ]]; then
+        awk -F ': ' '/model name/ {print $2; exit}' /proc/cpuinfo
+    else
+        sysctl -n machdep.cpu.brand_string 2> /dev/null
+    fi || true
+}
+
+tool_version() {
+    local output
+    output="$("$1" --version 2>&1)" || true
+    printf '%s' "$output" | grep -m 1 -iE '[0-9]+\.[0-9]+' || printf 'unknown'
+}
+
 finish() {
     local record="$PREFIX/mdtbx-install.txt" item tool
     {
         printf 'name: %s\nversion: %s\nsource: %s\n' "$NAME" "$VERSION" "${SHA256:-$VERSION}"
-        printf 'date: %s\nhost: %s\ncpu: %s\n' "$(date '+%F %T %z')" "$(hostname)" \
-            "$(awk -F ': ' '/model name/ {print $2; exit}' /proc/cpuinfo 2> /dev/null)"
+        printf 'date: %s\nhost: %s\ncpu: %s\n' "$(date '+%F %T %z')" "$(hostname)" "$(cpu_name)"
         printf 'modules: %s\nextra: %s\n' "${MODULES[*]:-none}" "${EXTRA[*]:-none}"
         for tool in gcc cmake mpirun nvcc; do
             command -v "$tool" > /dev/null || continue
-            printf '%s: %s\n' "$tool" "$("$tool" --version 2>&1 | grep -m 1 -iE '[0-9]+\.[0-9]+')"
+            printf '%s: %s\n' "$tool" "$(tool_version "$tool")"
         done
         for item in "${CHECKS[@]:-}" "$@"; do
             [[ -z "$item" ]] || printf '%s\n' "$item"
