@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 from ..logger import generate_logger
+from ..utils.amber import split_frcmod
 from ..utils.proc import run_cmd
 from .esp import add_qm_args, antechamber_format, calculate_esp
 
@@ -188,17 +189,6 @@ RESIDUE_SYMBOL: {args.resname}
     ]
     run_cmd(cmd, log=f"{args.resname}_parm10.frcmod generated")
 
-    lines = []
-    with open(f"{args.resname}_parm10.frcmod") as f:
-        for line in f:
-            line = line.rstrip()
-            if "ATTN" not in line:
-                lines.append(line)
-    content = "\n".join(lines)
-    with open(f"{args.resname}_parm10.frcmod", "w") as f:
-        f.write(content + "\n")
-    LOGGER.info(f"{args.resname}_parm10.frcmod updated")
-
     cmd = [
         "parmchk2",
         "-i",
@@ -212,6 +202,12 @@ RESIDUE_SYMBOL: {args.resname}
     ]
     run_cmd(cmd, log=f"{args.resname}_gaff2.frcmod generated")
 
+    missing = split_frcmod(
+        f"{args.resname}_parm10.frcmod", f"{args.resname}_gaff2.frcmod"
+    )
+    if missing:
+        LOGGER.warning("No parameter in parm10 or GAFF2: %s", ", ".join(missing))
+
     return {
         "outputs": [
             f"{args.resname}.prep",
@@ -220,4 +216,5 @@ RESIDUE_SYMBOL: {args.resname}
         ],
         "qm": args.qm,
         "charge_e": args.charge,
+        "missing_parameters": missing,
     }

@@ -29,7 +29,9 @@ mdtbx gen_modres_resp -s XXX.mol2 -r XXX -c 0 --sepbond1 N1 C2 --sepbond2 C7 N2
 ```
 
 (`gen_modres_am1bcc` for AM1-BCC). Each `--sepbond` names the residue atom and
-the cap atom of a peptide bond. Load the prep and both frcmod files in tleap,
+the cap atom of a peptide bond. The second frcmod holds only the GAFF2 terms that
+parm10 lacks. `missing_parameters` in the result lists terms found in neither;
+stop and ask the user when it is not empty. Load the prep and both frcmod files,
 build `sequence { ACE ALA XXX ALA NME }`, and confirm an integer charge and both
 peptide bonds before using it.
 

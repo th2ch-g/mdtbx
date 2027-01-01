@@ -31,3 +31,25 @@ def test_wrong_total_charge_is_rejected(tmp_path):
     with pytest.raises(RuntimeError, match="expected 1"):
         normalize_mol2_charges(mol2, 1)
     assert mol2.read_text() == METHANE
+
+
+def test_split_frcmod_keeps_primary_terms_and_reports_missing_ones(tmp_path):
+    from mdtbx.utils.amber import split_frcmod
+
+    zero = "0.00   0.000       ATTN, need revision"
+    primary = tmp_path / "primary.frcmod"
+    fallback = tmp_path / "fallback.frcmod"
+    primary.write_text(
+        f"Remark\nMASS\n\nBOND\nCT-N3   {zero}\nCT-NX   {zero}\n\n"
+        f"IMPROPER\nCT-N3-C -O    {zero}\n"
+    )
+    fallback.write_text(
+        "Remark\nMASS\n\nBOND\nN3-CT  300.00   1.470\nCT-CT  999.00   9.999\n"
+        f"CT-NX   {zero}\nC -O    {zero}\n\nIMPROPER\nN3-O -C -CT    1.1  180.0  2.0\n"
+    )
+
+    assert split_frcmod(primary, fallback) == ["BOND CT-NX"]
+    assert "ATTN" not in primary.read_text() + fallback.read_text()
+    text = fallback.read_text()
+    assert "N3-CT" in text and "N3-O -C -CT" in text
+    assert "CT-CT" not in text and "C -O " not in text

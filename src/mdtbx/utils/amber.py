@@ -79,3 +79,61 @@ def normalize_mol2_charges(path: str | Path, charge: int) -> float:
         lines[index] = f"{prefix}{value / 1e6:.6f}"
     path.write_text("\n".join(lines) + "\n")
     return residual / 1e6
+
+
+FRCMOD_TERM_SIZES = {
+    "MASS": 1,
+    "BOND": 2,
+    "ANGL": 3,
+    "DIHE": 4,
+    "IMPR": 4,
+    "NONB": 1,
+}
+
+
+def _frcmod_terms(lines):
+    """Yield (line, term) pairs; term is None for titles and section headers."""
+    section = None
+    for line in lines:
+        if line[:4] in FRCMOD_TERM_SIZES:
+            section = line[:4]
+            yield line, None
+        elif section is None or not line.strip():
+            yield line, None
+        elif FRCMOD_TERM_SIZES[section] == 1:
+            yield line, (section, line.split()[0])
+        else:
+            size = FRCMOD_TERM_SIZES[section]
+            types = [line[3 * index : 3 * index + 2].strip() for index in range(size)]
+            if section == "IMPR":  # The third atom is central.
+                types = [types[2], *sorted(types[:2] + types[3:])]
+            else:
+                types = min(types, types[::-1])
+            yield line, (section, *types)
+
+
+def split_frcmod(primary: str | Path, fallback: str | Path) -> list[str]:
+    """Make two parmchk2 files complementary; return the terms found in neither.
+
+    parmchk2 writes zeros with an ATTN note for a term it cannot assign. Those
+    lines are removed from primary, and fallback keeps only these terms, so that
+    it cannot replace a parameter of the primary force field.
+    """
+    primary, fallback = Path(primary), Path(fallback)
+    first = list(_frcmod_terms(primary.read_text().splitlines()))
+    second = list(_frcmod_terms(fallback.read_text().splitlines()))
+    unassigned = {term for line, term in first if term and "ATTN" in line}
+    assigned = {term for line, term in second if term and "ATTN" not in line}
+    for path, rows in (
+        (primary, [line for line, _ in first if "ATTN" not in line]),
+        (
+            fallback,
+            [
+                line
+                for line, term in second
+                if term is None or (term in unassigned and "ATTN" not in line)
+            ],
+        ),
+    ):
+        path.write_text("\n".join(rows) + "\n")
+    return [" ".join((t[0], "-".join(t[1:]))) for t in sorted(unassigned - assigned)]

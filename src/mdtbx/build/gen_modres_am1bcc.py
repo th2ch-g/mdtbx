@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 
 from ..logger import generate_logger
+from ..utils.amber import split_frcmod
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -151,17 +152,6 @@ CHARGE {args.charge}
     ]
     run_cmd(cmd, log=f"{args.resname}_1.frcmod generated")
 
-    lines = []
-    with open(f"{args.resname}_1.frcmod") as f:
-        for line in f:
-            line = line.rstrip()
-            if "ATTN" not in line:
-                lines.append(line)
-    content = "\n".join(lines)
-    with open(f"{args.resname}_1.frcmod", "w") as f:
-        f.write(content + "\n")
-    LOGGER.info(f"{args.resname}_1.frcmod updated")
-
     cmd = [
         "parmchk2",
         "-i",
@@ -174,6 +164,10 @@ CHARGE {args.charge}
         "gaff2",
     ]
     run_cmd(cmd, log=f"{args.resname}_2.frcmod generated")
+
+    missing = split_frcmod(f"{args.resname}_1.frcmod", f"{args.resname}_2.frcmod")
+    if missing:
+        LOGGER.warning("No parameter in parm10 or GAFF2: %s", ", ".join(missing))
     return {
         "outputs": [
             f"{args.resname}.prepin",
@@ -181,4 +175,5 @@ CHARGE {args.charge}
             f"{args.resname}_2.frcmod",
         ],
         "charge_e": args.charge,
+        "missing_parameters": missing,
     }
