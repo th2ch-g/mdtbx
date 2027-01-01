@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis import analyze_fep_rest
+from mdtbx.utils.fep import record_window
 
 
 pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
@@ -127,6 +128,7 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
         directory.mkdir()
         (directory / "rest.trr").write_text("trajectory")
         (directory / "rest.tpr").write_text("tpr")
+        (directory / "rest.mdrun.log").write_text("")
         (directory / "rest.log").write_text(
             f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
             " Step Time\n 10 1.0\nFinished mdrun\n"
@@ -144,6 +146,9 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
             }
         )
     )
+    manifest = json.loads((tmp_path / "fep_manifest.json").read_text())
+    for window in windows:
+        record_window(manifest, tmp_path / window["directory"], window["index"])
     energy = tmp_path / "energy.xvg"
     energy.write_text("".join(f"{step / 10} 0\n" for step in range(11)))
     rerun_calls = []

@@ -7,6 +7,7 @@ from pathlib import Path
 from ..logger import generate_logger
 from .fep import render_fep_mdp, temperature_mdp_overrides
 from .proc import run_cmd
+from .gmx import grompp_log
 from .gmx_log import verify_mdrun
 
 LOGGER = generate_logger(__name__)
@@ -150,7 +151,8 @@ def run(args):
             grompp.extend(["-t", str(current_checkpoint)])
         if index is not None:
             grompp.extend(["-n", str(index)])
-        run_cmd(grompp, cwd=topology.parent)
+        with grompp_log(tpr) as capture:
+            run_cmd(grompp, cwd=topology.parent, **capture)
 
         mdrun = [
             args.gmx,

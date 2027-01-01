@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import re
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from ..logger import generate_logger
 from .proc import run_cmd
+from .paths import fingerprint
 from .gmx_log import verify_mdrun, IncompleteRunError
 
 LOGGER = generate_logger(__name__)
@@ -14,6 +16,51 @@ LOGGER = generate_logger(__name__)
 FEP_MANIFEST = "fep_manifest.json"
 FEP_SCHEMA_VERSION = 1
 KJ_TO_KCAL = 1.0 / 4.184
+
+
+def add_rbfe_args(parser):
+    parser.add_argument("--rbfe-leg", choices=("complex", "solvent"))
+    parser.add_argument("--ligand-a", help="RBFE initial ligand identifier")
+    parser.add_argument("--ligand-b", help="RBFE final ligand identifier")
+
+
+def rbfe_metadata(args, topology, mode):
+    leg = getattr(args, "rbfe_leg", None)
+    a, b = (getattr(args, key, None) for key in ("ligand_a", "ligand_b"))
+    if leg is None and a is None and b is None:
+        return None
+    if mode != "transform" or not leg:
+        raise ValueError("RBFE requires transform mode and --rbfe-leg")
+    result = {"leg": leg, "topology_sha256": fingerprint(topology)}
+    assembly = topology.with_name("assembly_manifest.json")
+    if re.search(r'(?m)^\s*#include\s+"hybrid\.itp"', topology.read_text()):
+        data = json.loads(assembly.read_text()) if assembly.is_file() else {}
+        for key, name in (
+            ("hybrid_sha256", "hybrid.itp"),
+            ("atomtypes_sha256", "hybrid_atomtypes.itp"),
+        ):
+            if (
+                name == "hybrid_atomtypes.itp"
+                and not topology.with_name(name).exists()
+                and key not in data
+            ):
+                continue
+            result[key] = fingerprint(topology.with_name(name))
+            if key in data and data[key] != result[key]:
+                raise ValueError(f"Changed hybrid input: {name}")
+        for key, value in (("ligand_a", a), ("ligand_b", b)):
+            if (
+                value is not None
+                and data.get(key) is not None
+                and value != str(data[key])
+            ):
+                raise ValueError(f"{key} differs from the PMX mapping")
+        a = a if a is not None else data.get("ligand_a")
+        b = b if b is not None else data.get("ligand_b")
+    if not a or not b or str(a) == str(b):
+        raise ValueError("Supply distinct --ligand-a and --ligand-b for RBFE")
+    return {**result, "ligand_a": str(a), "ligand_b": str(b)}
+
 
 FEP_MDP_KEYS = {
     "free-energy",
@@ -292,6 +339,63 @@ def _tpr_parameters(gmx, path):
         return dict(re.findall(r"(?m)^\s*([\w-]+)\s*=\s*(\S+)", mdp.read_text()))
 
 
+def _window_inputs(manifest, directory, index):
+    tpr = directory / (manifest["deffnm"] + ".tpr")
+    digest = fingerprint(tpr)
+    expected = manifest["windows"][index].get("tpr_sha256")
+    if expected and expected != digest:
+        raise ValueError(f"TPR changed since setup: {tpr}")
+    return {
+        "index": index,
+        "manifest": hashlib.sha256(
+            json.dumps(manifest, sort_keys=True).encode()
+        ).hexdigest(),
+        "tpr": digest,
+    }
+
+
+def _window_outputs(manifest, directory):
+    name = manifest["deffnm"]
+    samples = "trr" if manifest.get("workflow") == "fep-rest" else "xvg"
+    suffixes = ["log", "mdrun.log", samples]
+    if (directory / f"{name}.cpt").is_file():
+        suffixes.append("cpt")
+    return {suffix: fingerprint(directory / f"{name}.{suffix}") for suffix in suffixes}
+
+
+def record_window(manifest, directory, index, *, pending=False):
+    path = directory / (manifest["deffnm"] + ".run.json")
+    record = _window_inputs(manifest, directory, index)
+    if not pending:
+        record["outputs"] = _window_outputs(manifest, directory)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def verify_window_record(manifest, directory, index, *, allow_pending=False):
+    name = manifest["deffnm"]
+    path = directory / f"{name}.run.json"
+    if not path.is_file():
+        raise ValueError(
+            f"Missing run record {path}. Restore the original record. For older "
+            "runs use their original release or rerun in a fresh directory."
+        )
+    record = json.loads(path.read_text())
+    outputs = record.pop("outputs", None)
+    if record != _window_inputs(manifest, directory, index):
+        raise ValueError(f"Window does not match the recorded run: {path}")
+    if outputs is None:
+        if allow_pending:
+            return False
+        raise IncompleteRunError(f"Unfinished window: {directory}")
+    actual = _window_outputs(manifest, directory)
+    for suffix in outputs.keys() | actual.keys():
+        if outputs.get(suffix) != actual.get(suffix):
+            raise ValueError(f"Changed window output: {directory / name}.{suffix}")
+    return True
+
+
 def verify_fep_window(gmx, directory, deffnm, index, *, allow_partial=False):
     params = _tpr_parameters(gmx, directory / f"{deffnm}.tpr")
     if int(params["init-lambda-state"]) != index:
@@ -317,6 +421,15 @@ def verify_fep_window(gmx, directory, deffnm, index, *, allow_partial=False):
 
 
 def verify_fep_windows(gmx, base, manifest, *, allow_partial=False):
+    recorded = [
+        verify_window_record(
+            manifest,
+            base / window["directory"],
+            window["index"],
+            allow_pending=allow_partial,
+        )
+        for window in manifest["windows"]
+    ]
     statuses = [
         verify_fep_window(
             gmx,
@@ -327,6 +440,13 @@ def verify_fep_windows(gmx, base, manifest, *, allow_partial=False):
         )
         for window in manifest["windows"]
     ]
+    for status, complete in zip(statuses, recorded, strict=True):
+        if not complete:
+            LOGGER.warning(
+                "Window %d has no final output checksums. Marking analysis partial.",
+                status["window"],
+            )
+            status["complete"] = False
     interval = "nstxout" if manifest.get("workflow") == "fep-rest" else "nstdhdl"
     for key in ("init_step", "tinit_ps", "dt_ps", interval):
         if any(s[key] != statuses[0][key] for s in statuses[1:]):

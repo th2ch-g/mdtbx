@@ -36,7 +36,13 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
   returns exit 3 and stops the sequence at the incomplete window.
   Resume from that window with `--start-window` and keep the checkpoint.
   To finish an interrupted extension, specify the remaining steps.
-- Keep each TPR, log and captured `*.mdrun.log` with its window.
+- Keep the manifest, TPR, `*.grompp.log`, `*.log`, `*.mdrun.log`, checkpoint,
+  sample files and `*.run.json` together. Each run record binds that
+  window to its preparation, diagnostics and XVG (TRR for FEP/REST).
+  Checkpoint continuations append diagnostics. Changed completed files stop
+  continuation and analysis. Keep the original release for older runs
+  without records or repeat them in a fresh directory. A running or killed
+  window has no final sample checksum and can only yield a partial estimate.
   `analyze_fep` and `analyze_fep_rest` require complete, equal-length runs.
   Keep the same time step, start step, time origin and output interval
   in every window. Check every scheduled Delta H sample, or the rerun
@@ -62,8 +68,9 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
    For replica directories of `setup_fep_rest` add nothing else: REST scaling is
    in the topology, not in the parameters.
 
-2. Check each window with `facts.py -s TPR -g LOG -e EDR` and
-   `check.py run` for the production phase. Include `--mdrun-log` if available.
+2. Check each window with
+   `facts.py -s TPR -g LOG -e EDR --grompp-log GROMPP_LOG` and `check.py run`
+   for the production phase. Include `--mdrun-log` if available.
    Compare the final step against the target and discard the same time
    in every window. A finished process can have stopped early.
 3. Neighbouring windows overlap: read the per-pair ΔG, its error, and the

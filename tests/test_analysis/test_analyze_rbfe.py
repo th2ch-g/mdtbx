@@ -1,6 +1,65 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 
 from mdtbx.analysis.analyze_rbfe import calculate
+
+
+@pytest.mark.parametrize(
+    "damage", ["mode", "direction", "role", "hybrid", "topology", "missing", None]
+)
+def test_transformations_must_match(tmp_path, damage):
+    from mdtbx.analysis.analyze_rbfe import run
+
+    args = SimpleNamespace(
+        complex=tmp_path / "a.json",
+        solvent=tmp_path / "b.json",
+        temperature=None,
+        ligand_a="A",
+        ligand_b="B",
+        ki_a=1,
+        ki_b=10,
+        ki_a_error=0,
+        ki_b_error=0,
+        ki_unit="nM",
+        output=tmp_path / "out.json",
+    )
+    for leg, path in (("complex", args.complex), ("solvent", args.solvent)):
+        metadata = {
+            "leg": leg,
+            "ligand_a": "A",
+            "ligand_b": "B",
+            "hybrid_sha256": "hybrid",
+            "topology_sha256": leg,
+        }
+        data = {
+            "delta_g_kj_mol": 2 if leg == "complex" else 1,
+            "uncertainty_kj_mol": 0.1,
+            "mode": "transform",
+            "rbfe": metadata,
+            "temperature_k": 310,
+        }
+        if leg == "solvent":
+            if damage == "mode":
+                data["mode"] = "decouple"
+            if damage == "direction":
+                metadata.update(ligand_a="B", ligand_b="A")
+            if damage == "role":
+                metadata["leg"] = "complex"
+            if damage == "hybrid":
+                metadata["hybrid_sha256"] = "other"
+            if damage == "topology":
+                metadata["topology_sha256"] = "complex"
+            if damage == "missing":
+                del data["rbfe"]
+        path.write_text(json.dumps(data))
+    if damage:
+        with pytest.raises(ValueError):
+            run(args)
+        assert not args.output.exists()
+    else:
+        assert run(args)["calculated_delta_delta_g_kj_mol"] == 1
 
 
 def test_rejects_the_same_leg_through_an_alias(tmp_path):

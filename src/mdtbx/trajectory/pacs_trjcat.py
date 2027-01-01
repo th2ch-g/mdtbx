@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 from ..logger import generate_logger
+from ..utils.analysis_history import record_pacs
 from ..utils.gmx import gmx_index_args
 from ..utils.proc import run_cmd
 
@@ -92,6 +93,11 @@ def add_subcmd(subparsers):
     )
 
     parser.add_argument("-idx", "--index", type=str, help="Index file")
+    parser.add_argument(
+        "--record-analysis",
+        metavar="FILE",
+        help="Record source trajectories and reduced outputs for md-check",
+    )
 
     parser.add_argument(
         "--pbc",
@@ -358,4 +364,13 @@ def run(args):
         for cycle_dir in cycle_dirs:
             (cycle_dir / f"prd_all{ext}").unlink(missing_ok=True)
         LOGGER.info("Per-cycle trajectories removed")
+    if getattr(args, "record_analysis", None):
+        record_pacs(
+            args.record_analysis,
+            args,
+            cycle_trajectories,
+            ref_structure,
+            output_topology,
+            output_path,
+        )
     return {"outputs": [str(output_path)]}

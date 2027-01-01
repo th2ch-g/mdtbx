@@ -19,7 +19,9 @@ preprocessing and analysis. If none is installed, use `md-install`.
    `gmx.gro`, `gmx.top`, `*.itp`, `index.ndx`, and the mdp files. Edit the
    `#SBATCH` lines, `GROMACS_BIN`, and `PRODUCTION_SEGMENTS`. Total time =
    segments (default 10) × `nsteps` × `dt` of `prd.mdp`.
-2. `bash run_slurm.sh --check` lists what will run and the total time. It cannot
+2. `bash run_slurm.sh --check` prints the resolved system directory, stages
+   and total time. Run the local copy or set `SYSTEM_DIR` explicitly. Submit
+   with sbatch from the run directory. The check cannot
    test a GROMACS that starts only on a compute node, and says so.
 3. Look at the target nodes (`sinfo`, `scontrol show node`) and match cores and
    GPUs. Do not compute on a login node. Keep `MAXWARN=0`.

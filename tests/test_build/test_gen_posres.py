@@ -10,6 +10,26 @@ import types
 
 
 class TestGenPosresRun:
+    def test_modified_backbone_requires_explicit_selection(self, tmp_path):
+        import pytest
+        from mdtbx.build.gen_posres import run
+
+        top = tmp_path / "system.top"
+        text = "[ moleculetype ]\nP 3\n[ atoms ]\n" + "".join(
+            f"{4 * r + i} CT {r + 1} {res} {name} 1 0 12\n"
+            for r, res in enumerate(("ALA", "XXX", "GLY"))
+            for i, name in enumerate(("N", "CA", "C", "O"), 1)
+        )
+        top.write_text(text)
+        args = self._make_args(top, tmp_path / "posres", "protein and backbone")
+        with pytest.raises(ValueError, match="XXX"):
+            run(args)
+        assert top.read_text() == text and not (tmp_path / "posres_P.itp").exists()
+        args.selection = "(protein and backbone) or (resname XXX and name N CA C O)"
+        assert run(args)["restrained_atoms_per_moleculetype"] == {"P": 12}
+        args.selection = "protein and backbone and not resname XXX"
+        assert run(args)["restrained_atoms_per_moleculetype"] == {"P": 8}
+
     def _make_args(self, top_path, output_prefix, selection="name CA"):
         return types.SimpleNamespace(
             topology=str(top_path),

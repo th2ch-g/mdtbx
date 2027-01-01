@@ -68,3 +68,6 @@ msgstr ""
 "``mdtbx skill md-msm`` は、deeptimeによるtICA、clustering、Markov state "
 "modelを扱います。 ``mdtbx skill md-enhanced`` はreplica交換、umbrella "
 "sampling、AWHを扱い、MBARでprofileを計算するscriptを含みます。"
+
+msgid "For checked analyses of simulated data, verify the parent runs first. Record each transformation with ``mdtbx cmd --record-analysis history.json`` or ``mdtbx pacs_trjcat --record-analysis history.json``. Supply ``--history history.json`` to ``facts.py`` with the final TPR and trajectory. See ``mdtbx skill md-analyze`` for the complete sequence."
+msgstr "シミュレーションの解析を検証する際は、先に元の計算を検証します。各変換を ``mdtbx cmd --record-analysis history.json`` または ``mdtbx pacs_trjcat --record-analysis history.json`` で記録し、最終TPRと軌跡に加えて ``--history history.json`` を ``facts.py`` に渡します。全手順は ``mdtbx skill md-analyze`` を参照してください。"

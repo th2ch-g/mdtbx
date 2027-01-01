@@ -230,6 +230,7 @@ def test_runtime_warning_on_stderr_blocks_completion(tmp_path):
     wrapper = tmp_path / "gromacs-wrapper"
     wrapper.write_text(
         '#!/usr/bin/env bash\n"${MDTBX_TEST_GROMACS:?}" "$@"\nstatus=$?\n'
+        'printf "GROMACS reminds you: a word like infinity here\\n" >&2\n'
         'if [[ "$1" == mdrun && "$*" == *"-deffnm eq1"* ]]; then\n'
         '    printf "LINCS WARNING\\n" >&2\nfi\nexit "$status"\n'
     )
@@ -239,7 +240,7 @@ def test_runtime_warning_on_stderr_blocks_completion(tmp_path):
         tmp_path,
         {
             "GROMACS_BIN": str(wrapper),
-            "MINIMIZATION_GROMACS_BIN": GROMACS,
+            "MINIMIZATION_GROMACS_BIN": str(wrapper),
             "SLURM_JOB_ID": "native-test",
         },
         check=False,

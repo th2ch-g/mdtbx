@@ -1,11 +1,14 @@
 import argparse
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from ..logger import generate_logger
 from ..utils.fep import (
     FEP_MANIFEST,
     FEP_SCHEMA_VERSION,
+    add_rbfe_args,
+    rbfe_metadata,
     build_lambda_schedule,
     format_lambdas,
     render_fep_mdp,
@@ -15,6 +18,8 @@ from ..utils.fep import (
     soft_core_mdp_settings,
 )
 from ..utils.fep_schedule import load_optimized_schedule
+from ..utils.gmx import grompp_log
+from ..utils.paths import fingerprint
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -160,6 +165,7 @@ def add_subcmd(subparsers):
         action="store_true",
         help="Generate MDP files without creating TPR files",
     )
+    add_rbfe_args(parser)
     parser.set_defaults(func=run)
 
 
@@ -258,6 +264,7 @@ def run(args):
     _validate_args(args)
     mdp_path = _existing_file(args.mdp, "MDP file")
     topology = _existing_file(args.topology, "Topology")
+    rbfe = rbfe_metadata(args, topology, args.mode)
     structure = _existing_file(args.structure, "Structure")
     reference = (
         _existing_file(args.reference, "Reference structure")
@@ -324,19 +331,20 @@ def run(args):
                 index=index,
                 window_dir=window_dir,
             )
-            run_cmd(
-                command,
-                cwd=topology.parent,
-                log=f"Prepared FEP window {state}",
-            )
+            with grompp_log(output_mdp) as capture:
+                run_cmd(command, cwd=topology.parent, **capture)
 
         window = {"index": state, "directory": directory_name}
+        if not args.no_grompp:
+            window["tpr_sha256"] = fingerprint(output_mdp.with_suffix(".tpr"))
         for component, values in schedule.items():
             window[f"{component}_lambda"] = values[state]
         windows.append(window)
 
     manifest = {
         "schema_version": FEP_SCHEMA_VERSION,
+        "run_id": uuid4().hex,
+        "rbfe": rbfe,
         "mode": args.mode,
         "molecule_type": args.moltype,
         "base_mdp": str(mdp_path),

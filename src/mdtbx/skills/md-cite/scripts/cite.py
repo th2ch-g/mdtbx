@@ -26,6 +26,7 @@ NO_SEPARATE_CITATION = {
     "equilibrate_fep",
     "optimize_fep_schedule",
     "assemble_hybrid_system",
+    "analyze_rbfe",
     "pca",
 }
 STANDARD_RESIDUES = set(

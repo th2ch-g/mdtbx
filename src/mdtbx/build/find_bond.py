@@ -6,6 +6,7 @@ from pymol import cmd
 from ..config import SYSTEM_NAME
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
+from .pdb_caps import repair_caps
 
 LOGGER = generate_logger(__name__)
 
@@ -158,6 +159,7 @@ def run(args):
                 cmd.alter(f"byres (target and index {index})", "resn='CYX'")
             cmd.remove("target and resn CYX and name HG+HG1")
             cmd.save(args.output_pdb, "target")
+            repair_caps(args.output_pdb)
             LOGGER.info(f"{args.output_pdb} generated")
         return {
             "outputs": [p for p in (args.output, args.output_pdb) if p is not None],

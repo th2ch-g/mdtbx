@@ -253,3 +253,9 @@ msgstr "スケジューラ、MPI、thread設定。"
 #: ../../workflows/free_energy.rst:155
 msgid "analysis begin time and any correction terms."
 msgstr "解析開始時刻と補正項。"
+
+msgid "Retain each window's GROMACS preprocessing log and ``*.run.json`` with the manifest, TPR, checkpoint, logs and samples. Analysis and continuation verify these records. Older runs without records require their original release or a fresh calculation."
+msgstr "各ウィンドウの前処理ログと ``*.run.json`` を、マニフェスト、TPR、チェックポイント、ログ、試料データと一緒に保存します。解析時と再開時に記録を照合します。記録のない旧計算は実行当時の版で扱うか、新しいディレクトリで再計算してください。"
+
+msgid "Pass ``--rbfe-leg complex`` and ``--rbfe-leg solvent`` to the corresponding ``setup_fep --mode transform`` or ``setup_fep_rest`` calls. Keep the PMX assembly manifest with the topology or supply ``--ligand-a`` and ``--ligand-b`` explicitly. Both results must describe the same ordered ligand pair."
+msgstr "複合体と溶媒の ``setup_fep --mode transform`` または ``setup_fep_rest`` にそれぞれ ``--rbfe-leg complex`` と ``--rbfe-leg solvent`` を指定します。PMXの組み立て記録をトポロジーと一緒に保存するか、 ``--ligand-a`` と ``--ligand-b`` を明示します。両方の結果でリガンドの組と変換方向を一致させてください。"

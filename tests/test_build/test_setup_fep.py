@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -86,11 +87,13 @@ def test_transform_mode_uses_dual_state_topology_without_moltype(tmp_path):
 
 def test_run_invokes_grompp_from_topology_directory(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        setup_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+
+    def prepare(command, **kwargs):
+        calls.append((command, kwargs))
+        Path(command[command.index("-o") + 1]).write_text("tpr")
+        kwargs["stdout"].write("invocation\n")
+
+    monkeypatch.setattr(setup_fep, "run_cmd", prepare)
     args = _args(tmp_path, no_grompp=False)
 
     setup_fep.run(args)
@@ -100,6 +103,7 @@ def test_run_invokes_grompp_from_topology_directory(tmp_path, monkeypatch):
     assert command[:2] == ["gmx", "grompp"]
     assert command[command.index("-o") + 1].endswith("lambda_000/fep.tpr")
     assert kwargs["cwd"] == tmp_path
+    assert (tmp_path / "fep/lambda_000/fep.grompp.log").read_text() == "invocation\n"
     manifest = json.loads((tmp_path / "fep" / "fep_manifest.json").read_text())
     assert manifest["prepared"] is True
 
@@ -111,6 +115,27 @@ def test_run_rejects_nonempty_output_directory(tmp_path):
 
     with pytest.raises(FileExistsError, match="not empty"):
         setup_fep.run(_args(tmp_path))
+
+
+def test_leg_uses_pmx_mapping_and_checks_hybrid_files(tmp_path):
+    args = _args(
+        tmp_path, mode="transform", moltype=None, rbfe_leg="complex", windows=2
+    )
+    Path(args.topology).write_text('#include "hybrid.itp"\n')
+    (tmp_path / "hybrid.itp").write_text("hybrid")
+    (tmp_path / "hybrid_atomtypes.itp").write_text("types")
+    (tmp_path / "assembly_manifest.json").write_text('{"ligand_a":"A","ligand_b":"B"}')
+    args.ligand_a = "B"
+    with pytest.raises(ValueError, match="PMX mapping"):
+        setup_fep.run(args)
+    args.ligand_a = None
+    metadata = setup_fep.run(args)["rbfe"]
+    assert (metadata["leg"], metadata["ligand_a"], metadata["ligand_b"]) == (
+        "complex",
+        "A",
+        "B",
+    )
+    assert len(metadata["hybrid_sha256"]) == 64
 
 
 def test_run_requires_moltype_for_decoupling(tmp_path):

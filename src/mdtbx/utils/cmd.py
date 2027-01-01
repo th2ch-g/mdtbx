@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ..logger import generate_logger
+from .analysis_history import record_analysis
 from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -17,6 +18,11 @@ def add_subcmd(subparsers):
         "cmd",
         help="Run a command within the mdtbx project environment.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "--record-analysis",
+        metavar="FILE",
+        help="Append GROMACS transformation inputs, selections and output hashes",
     )
     parser.add_argument(
         "command",
@@ -63,7 +69,10 @@ def run(args):
 
     LOGGER.info(f"Executing command: {command_str}")
     try:
-        run_cmd(command, **run_options)
+        with record_analysis(
+            getattr(args, "record_analysis", None), args.command
+        ) as options:
+            run_cmd(command, **run_options, **options)
         LOGGER.info("Command finished successfully.")
     except subprocess.CalledProcessError as error:
         LOGGER.error(f"Command failed with exit code {error.returncode}.")

@@ -112,6 +112,28 @@ def run(args):
             raise ValueError(
                 f"The {label} leg was run at {recorded} K, not {temperature} K"
             )
+    for role, data in (("complex", complex_data), ("solvent", solvent_data)):
+        if data.get("mode") != "transform":
+            raise ValueError(f"RBFE requires transform mode for the {role} leg")
+        metadata = data.get("rbfe")
+        if not isinstance(metadata, dict) or metadata.get("leg") != role:
+            raise ValueError(f"Missing or incorrect --rbfe-leg for {role}")
+        if not metadata.get("topology_sha256"):
+            raise ValueError(f"Missing system topology identity for {role}")
+        if (metadata.get("ligand_a"), metadata.get("ligand_b")) != (
+            args.ligand_a,
+            args.ligand_b,
+        ):
+            raise ValueError(
+                f"The {role} ligand pair or direction differs from the requested transformation"
+            )
+    for key in ("hybrid_sha256", "atomtypes_sha256"):
+        if complex_data["rbfe"].get(key) != solvent_data["rbfe"].get(key):
+            raise ValueError("RBFE legs use different hybrid inputs")
+    if complex_data["rbfe"].get("topology_sha256") == solvent_data["rbfe"].get(
+        "topology_sha256"
+    ):
+        raise ValueError("RBFE requires distinct complex and solvent system topologies")
     values = calculate(
         complex_delta_g,
         complex_uncertainty,
@@ -153,6 +175,10 @@ def run(args):
         **values,
     }
     output_path = Path(args.output).expanduser().resolve()
+    if output_path.suffix.lower() == ".tsv":
+        raise ValueError(
+            "Use a JSON output path. A separate TSV is written automatically."
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
     tsv_path = output_path.with_suffix(".tsv")

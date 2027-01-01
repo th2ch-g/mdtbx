@@ -68,6 +68,19 @@ def test_slurm_check_requires_installer_gromacs_without_running_it(tmp_path: Pat
     assert "still contains CHANGE_ME" in result.stdout
     assert not (tmp_path / "mini.tpr").exists()
 
+    script = tmp_path / "run_slurm.sh"
+    script.write_text(RUNNER.read_text())
+    result = run_check(
+        script,
+        tmp_path,
+        {
+            "GROMACS_BIN": str(fake_gromacs),
+            "SLURM_SUBMIT_DIR": str(tmp_path.parent),
+            "SYSTEM_DIR": "",
+        },
+    )
+    assert f"System directory: {tmp_path}" in result.stdout
+
 
 def test_slurm_starts_eq1_without_a_minimization_checkpoint():
     text = (RUNNER).read_text()

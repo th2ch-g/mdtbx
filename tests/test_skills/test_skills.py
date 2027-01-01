@@ -87,6 +87,20 @@ def test_every_command_with_a_method_is_covered():
         assert any(re.fullmatch(pattern, name, re.I) for pattern in patterns), name
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["analyze_fep", "analyze_fep_rest", "analyze_abfe", "pymbar", "analyze_rbfe"],
+)
+def test_citations_depend_on_the_actual_estimator(command):
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    detected = cite.detect(methods, [{"mdp": {"free-energy": "yes"}}], {}, {command})
+    keys = {key for method in detected for key in method["cite"]}
+    assert ("shirts2008mbar" in keys) == (command == "pymbar")
+    assert ("bennett1976bar" in keys) == (
+        command in {"analyze_fep", "analyze_fep_rest", "analyze_abfe"}
+    )
+
+
 def test_citations_follow_the_evidence():
     methods = yaml.safe_load((CITE / "methods.yaml").read_text())
     facts = {

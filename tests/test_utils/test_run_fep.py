@@ -18,6 +18,8 @@ def _fep_setup(tmp_path, count=3):
         directory = base / name
         directory.mkdir()
         (directory / "fep.tpr").write_text("tpr")
+        (directory / "fep.xvg").write_text("samples")
+        (directory / "fep.trr").write_text("trajectory")
         (directory / "fep.log").write_text(
             f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
             " Step Time\n 10 1.0\nFinished mdrun\n"
@@ -56,6 +58,10 @@ def _args(base, **overrides):
 def test_run_selected_windows_sequentially_and_continues(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     (base / "lambda_001" / "fep.cpt").write_text("checkpoint")
+    (base / "lambda_001/fep.mdrun.log").write_text("previous diagnostics\n")
+    run_fep.record_window(
+        json.loads((base / "fep_manifest.json").read_text()), base / "lambda_001", 1
+    )
     calls = []
     monkeypatch.setattr(
         run_fep,
@@ -77,6 +83,7 @@ def test_run_selected_windows_sequentially_and_continues(tmp_path, monkeypatch):
     assert calls[0][1]["cwd"] == (base / "lambda_001").resolve()
     assert calls[0][0][-2:] == ["-cpi", "fep.cpt"]
     assert "-cpi" not in calls[1][0]
+    assert "previous diagnostics" in (base / "lambda_001/fep.mdrun.log").read_text()
     assert calls[0][0][calls[0][0].index("-ntomp") + 1] == "2"
     assert calls[0][0][calls[0][0].index("-nsteps") + 1] == "10"
 
@@ -269,3 +276,40 @@ def test_hrex_control_failure_prevents_mdrun(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="HREX control"):
         run_fep.run(_args(base, multidir=True, replex=10))
     assert not list(base.glob("lambda_*/fep.mdrun.log"))
+
+
+def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch):
+    import subprocess
+
+    base = _fep_setup(tmp_path)
+    manifest = json.loads((base / "fep_manifest.json").read_text())
+    for i, d in enumerate(sorted(base.glob("lambda_*"))):
+        (d / "fep.cpt").write_text("cpt")
+        (d / "fep.mdrun.log").write_text(f"first {i}")
+        run_fep.record_window(manifest, d, i)
+
+    def failed(command, **kwargs):
+        kwargs["stderr"].write("LINCS WARNING\n")
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(run_fep, "run_cmd", failed)
+    with pytest.raises(subprocess.CalledProcessError):
+        run_fep.run(_args(base, multidir=True))
+    for i, d in enumerate(sorted(base.glob("lambda_*"))):
+        assert (d / "fep.mdrun.log").read_text() == f"first {i}\nLINCS WARNING\n"
+
+
+def test_changed_samples_are_rejected_before_resume(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+    directory = base / "lambda_000"
+    (directory / "fep.cpt").write_text("cpt")
+    (directory / "fep.mdrun.log").write_text("first run\n")
+    run_fep.record_window(
+        json.loads((base / "fep_manifest.json").read_text()), directory, 0
+    )
+    (directory / "fep.xvg").write_text("different")
+    monkeypatch.setattr(
+        run_fep, "run_cmd", lambda *a, **kw: pytest.fail("should not run")
+    )
+    with pytest.raises(ValueError, match="Changed window output"):
+        run_fep.run(_args(base))

@@ -393,6 +393,8 @@ def run(args):
         "partial": partial,
         "method": "neighbor BAR from cross-Hamiltonian reruns",
         "workflow": "fep-rest",
+        "mode": "transform",
+        "rbfe": manifest.get("rbfe"),
         "temperature_k": temperature,
         "delta_g_kj_mol": delta_g,
         "uncertainty_kj_mol": uncertainty,

@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from mdtbx.utils.gmx_log import mdrun_diagnostics
+from mdtbx.utils.paths import fingerprint
 
 LIPID21 = {
     *("PA", "ST", "OL", "MY", "LAL", "AR", "DHA", "SA", "PC", "PE", "PS", "PGR"),
@@ -495,14 +496,6 @@ def energy_times(gmx, path):
     }
 
 
-def fingerprint(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _sources(paths):
     return [
         {"path": str(Path(path).resolve()), "fingerprint": fingerprint(path)}
@@ -577,6 +570,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-s", "--tpr", help="run input file")
     parser.add_argument("-f", "--trajectory")
+    parser.add_argument("--history", help="History from mdtbx cmd --record-analysis")
+    parser.add_argument(
+        "--analysis-phase",
+        choices=("equilibration", "production"),
+        help="Required parent phase for analysis (default: production)",
+    )
     parser.add_argument("-g", "--log", help="mdrun log")
     parser.add_argument("--mdrun-log", help="captured mdrun stdout and stderr")
     parser.add_argument("-e", "--energy", help="edr file")
@@ -594,6 +593,8 @@ def main():
 
     if args.trajectory and not args.tpr:
         parser.error("--trajectory needs --tpr")
+    if (args.history or args.analysis_phase) and (not args.trajectory or args.log):
+        parser.error("Analysis options require a trajectory without a run log")
     if args.mdrun_log and not args.log:
         parser.error("--mdrun-log needs --log")
     groups = runner_inputs(args)
@@ -640,13 +641,38 @@ def main():
         args.mdrun_log,
         args.grompp_log,
         args.energy,
+        args.history,
     ]
     inputs = [path for path in inputs if path]
     if not inputs:
         parser.error("nothing to inspect")
     facts["sources"] = _sources(inputs)
+    hashes = {item["path"]: item["fingerprint"] for item in facts["sources"]}
+    if args.tpr:
+        facts["tpr_sha256"] = hashes[str(Path(args.tpr).resolve())]
+    if args.trajectory:
+        facts["trajectory_sha256"] = hashes[str(Path(args.trajectory).resolve())]
+    if args.history:
+        facts["history"] = json.loads(Path(args.history).read_text())
+    if args.analysis_phase:
+        facts["analysis_phase"] = args.analysis_phase
     if groups:
         facts["runner_errors"] = verify_run_files(args.tpr, groups, facts["sources"])
+        if args.log and not facts["runner_errors"]:
+            base = Path(args.tpr).resolve()
+            facts["runner_phase"] = (
+                "minimization"
+                if base.stem == "mini"
+                else "equilibration"
+                if re.fullmatch(r"eq[1-6]", base.stem)
+                else "production"
+            )
+            facts["runner_trajectories"] = [
+                {"path": str(base.parent / name), "fingerprint": digest}
+                for line in base.with_suffix(".outputs.sha256").read_text().splitlines()
+                for digest, _, name in [line.partition("  ")]
+                if name in {base.stem + ".xtc", base.stem + ".trr"}
+            ]
 
     text = json.dumps(facts, indent=2, ensure_ascii=False, allow_nan=False)
     if args.output:

@@ -197,6 +197,8 @@ class All(SelectionNode):
 
 class Protein(SelectionNode):
     def eval(self, mol: AtomRecord) -> bool:
+        if mol.get("_protein") is True:
+            return True
         resname = mol.get("resname")
         return isinstance(resname, str) and resname.upper() in PROTEIN_RESNAMES
 

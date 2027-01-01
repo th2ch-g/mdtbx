@@ -2,7 +2,17 @@
 
 import pytest
 
-from mdtbx.utils.gmx_log import parse_log_file
+from mdtbx.utils.gmx_log import mdrun_diagnostics, parse_log_file
+
+
+def test_quote_cannot_trigger_or_hide_numerical_warnings(tmp_path):
+    output = tmp_path / "stage.mdrun.log"
+    quote = 'GROMACS reminds you: "from here to infinity and back"\n'
+    output.write_text(quote)
+    assert not mdrun_diagnostics(quote, output)["not_finite"]
+    output.write_text(quote + "Potential energy = inf\n")
+    assert mdrun_diagnostics(quote, output)["not_finite"]
+
 
 # A minimal sample of a GROMACS log
 _SAMPLE_LOG = """\

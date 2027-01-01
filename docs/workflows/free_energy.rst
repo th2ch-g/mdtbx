@@ -32,6 +32,11 @@ not the absolute final step number.
    $ pixi run mdtbx run_fep --path fep
    $ pixi run mdtbx analyze_fep --path fep -b 2000
 
+Retain each window's GROMACS preprocessing log and ``*.run.json`` with
+the manifest, TPR, checkpoint, logs and samples. Analysis and continuation
+verify these records. Older runs without records require their original
+release or a fresh calculation.
+
 For replica-exchange calculations, ``optimize_fep_schedule`` reads the final
 complete exchange-probability table and writes a damped schedule without
 changing the existing setup. Pass the generated JSON to ``setup_fep
@@ -95,6 +100,11 @@ Prepare atom-order-preserving endpoint structures and GAFF2 topology files,
 then build a PMX single-topology ligand with ``pmx_ligand_hybrid``. Replace
 the physical ligand in the complex and solvent endpoint systems with that
 hybrid by using ``assemble_hybrid_system``.
+
+Pass ``--rbfe-leg complex`` and ``--rbfe-leg solvent`` to the corresponding
+``setup_fep --mode transform`` or ``setup_fep_rest`` calls. Keep the PMX assembly
+manifest with the topology or supply ``--ligand-a`` and ``--ligand-b`` explicitly.
+Both results must describe the same ordered ligand pair.
 
 Equilibrate both end states with ``equilibrate_fep``. Use
 ``setup_fep_rest``, ``run_fep``, and ``analyze_fep_rest`` independently for

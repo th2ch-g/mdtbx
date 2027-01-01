@@ -3,7 +3,7 @@ import os
 import re
 from pathlib import Path
 
-from ..utils.atom_selection_parser import AtomSelector
+from ..utils.atom_selection_parser import AtomSelector, Protein
 from ..utils.parse_top import GromacsTopologyParser
 from ..utils.common_args import add_selection_arg, add_topology_arg
 from ..logger import generate_logger
@@ -16,6 +16,25 @@ def _preprocessor_symbol(output_prefix: str) -> str:
     if not symbol or symbol[0].isdigit():
         symbol = f"_{symbol}"
     return symbol
+
+
+def _check_modified_residues(selector, atoms, molecule):
+    residues = {}
+    for atom in atoms:
+        if not Protein().eval(atom):
+            residues.setdefault((atom["resid"], atom["resname"]), []).append(atom)
+    for (number, name), group in residues.items():
+        if not {"N", "CA", "C", "O"} <= {atom["name"] for atom in group}:
+            continue
+        if any(
+            selector.eval({**atom, "_protein": True}) and not selector.eval(atom)
+            for atom in group
+        ):
+            raise ValueError(
+                f"{molecule} residue {number} ({name}) has a peptide backbone but is "
+                "outside the protein selection. Include it by residue and atom name "
+                f"or explicitly exclude it with 'and not resname {name}'."
+            )
 
 
 def add_subcmd(subparsers):
@@ -57,6 +76,9 @@ def run(args):
     const = _preprocessor_symbol(args.output_prefix)
     force_const = const + "_FC"
     all_moleculetypes = parser.get_all_moleculetypes()
+    if re.search(r"\b(protein|backbone|sidechain)\b", args.selection):
+        for molecule in all_moleculetypes:
+            _check_modified_residues(selector, parser.get_atoms_in(molecule), molecule)
     LOGGER.info(f"all_moleculetypes: {all_moleculetypes}")
     if parser.external_moleculetypes:
         LOGGER.warning(

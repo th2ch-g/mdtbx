@@ -8,6 +8,66 @@ import pytest
 from mdtbx.utils import cmd
 
 
+def test_record_analysis_checks_both_segments_and_reduction(tmp_path, monkeypatch):
+    import io
+    import json
+    from mdtbx.utils.analysis_history import analysis_parents
+    from mdtbx.utils.paths import fingerprint
+
+    monkeypatch.chdir(tmp_path)
+    for path in ("p.tpr", "a.xtc", "b.xtc"):
+        Path(path).write_text(path)
+
+    def write_output(command, **kwargs):
+        output = command[command.index("-o") + 1]
+        Path(output).write_text(output)
+
+    monkeypatch.setattr(cmd, "run_cmd", write_output)
+
+    def record(command, stdin=""):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+        cmd.run(Namespace(command=command.split(), record_analysis="history.json"))
+
+    record("gmx trjcat -f a.xtc b.xtc -o joined.xtc")
+    record(
+        "gmx trjconv -s p.tpr -f joined.xtc -o fit.xtc -fit rot+trans",
+        "Backbone\nProtein\n",
+    )
+    record("gmx convert-tpr -s p.tpr -o fit.tpr", "Protein\n")
+    facts = {
+        "tpr_sha256": fingerprint("fit.tpr"),
+        "trajectory_sha256": fingerprint("fit.xtc"),
+        "history": json.loads(Path("history.json").read_text()),
+    }
+    runs = {
+        fingerprint("p.tpr"): {"trajectories": [fingerprint("a.xtc")]},
+        "segment2": {"trajectories": [fingerprint("b.xtc")]},
+    }
+    assert analysis_parents(facts, runs) == set(runs)
+    assert not analysis_parents(facts | {"trajectory_sha256": "other"}, runs)
+    assert not analysis_parents(facts | {"tpr_sha256": "other"}, runs)
+    assert not analysis_parents(
+        facts, {fingerprint("p.tpr"): runs[fingerprint("p.tpr")]}
+    )
+    facts["history"][-1]["selections"] = ["Backbone"]
+    assert not analysis_parents(facts, runs)
+
+    Path("index.ndx").write_text("[ System ]\n1 2 3\n[ Protein ]\n1 2\n")
+    runs[fingerprint("p.tpr")]["atoms"] = 3
+    record(
+        "gmx trjconv -s p.tpr -n index.ndx -f joined.xtc -o whole.xtc -pbc mol -center",
+        "Protein\nSystem\n",
+    )
+    record("gmx trjconv -s p.tpr -n index.ndx -f whole.xtc -o reduced.xtc", "1\n")
+    record("gmx convert-tpr -s p.tpr -n index.ndx -o reduced.tpr", "Protein\n")
+    facts.update(
+        tpr_sha256=fingerprint("reduced.tpr"),
+        trajectory_sha256=fingerprint("reduced.xtc"),
+        history=json.loads(Path("history.json").read_text()),
+    )
+    assert analysis_parents(facts, runs) == set(runs)
+
+
 def test_installed_package_uses_its_interpreter_without_a_manifest(
     tmp_path, monkeypatch
 ):

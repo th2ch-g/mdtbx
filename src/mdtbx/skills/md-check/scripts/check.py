@@ -20,7 +20,8 @@ import sys
 from pathlib import Path
 
 import yaml
-from facts import fingerprint
+from mdtbx.utils.analysis_history import analysis_parents
+from mdtbx.utils.paths import fingerprint
 from mdtbx.utils.gmx_log import target_step
 
 STAGES = ("setup", "run", "analysis")
@@ -290,6 +291,8 @@ def _scope(protocol, record, stage, facts, phase):
         )
     if phase is None and any("phase" in item for item in protocol["items"]):
         raise ProtocolError("specify --phase for this protocol")
+    if phase and facts.get("runner_phase", phase) != phase:
+        raise ProtocolError(f"Runner stage is {facts['runner_phase']}, not {phase}")
     integrator = lookup(facts, "mdp/integrator")
     if phase and integrator:
         minimizing = integrator in {"steep", "cg", "l-bfgs"}
@@ -301,9 +304,67 @@ def _scope(protocol, record, stage, facts, phase):
     )
 
 
+def _forget_runs(record, identity):
+    runs = record.get("verified_runs", {})
+    for key in list(runs):
+        if runs[key]["system"] == identity:
+            del runs[key]
+
+
+def _record_run(record, facts, scope, passed):
+    runs = record.setdefault("verified_runs", {})
+    key = facts["tpr_sha256"]
+    runs.pop(key, None)
+    if not passed:
+        return
+    identity = lookup(facts, "system/atom_identity")
+    sources = list(facts.get("sources", []))
+    sources.extend(record.get("verified_setups", {}).get(identity, []))
+    for evidence in scope["evidence"].values():
+        sources.extend(evidence["files"])
+    if "runner_trajectories" in facts:
+        sources.extend(facts["runner_trajectories"])
+        trajectories = [s["fingerprint"] for s in facts["runner_trajectories"]]
+    elif facts.get("trajectory_sha256"):
+        trajectories = [facts["trajectory_sha256"]]
+    else:
+        trajectories = []
+    runs[key] = {
+        "system": identity,
+        "sources": sources,
+        "trajectories": trajectories,
+        "phase": facts.get("runner_phase") or scope.get("phase") or "production",
+        "atoms": lookup(facts, "system/atoms"),
+    }
+
+
 def evaluate(protocol, record, stage, facts, phase=None):
     rows = []
     stale = stale_sources(facts.get("sources", []))
+    if stage == "analysis" and any(
+        item["stage"] != "analysis" for item in protocol["items"]
+    ):
+        runs = {
+            key: run
+            for key, run in record.get("verified_runs", {}).items()
+            if run.get("phase") == facts.get("analysis_phase", "production")
+        }
+        try:
+            parents = analysis_parents(facts, runs)
+        except ValueError as error:
+            raise ProtocolError(str(error)) from error
+        systems = {runs[key]["system"] for key in parents}
+        for key in parents:
+            stale.extend(stale_sources(runs[key]["sources"]))
+        rows.append(
+            (
+                "fixed/analysis-parents",
+                "code",
+                True,
+                bool(parents) and len(systems) == 1 and None not in systems,
+                "fixed",
+            )
+        )
     if stage == "run" and any(item["stage"] == "setup" for item in protocol["items"]):
         identity = lookup(facts, "system/atom_identity")
         verified = record.get("verified_setups", {})
@@ -353,7 +414,12 @@ def evaluate(protocol, record, stage, facts, phase=None):
                 actual,
                 record,
                 allow_exception=how != "user"
-                and name not in {"fixed/setup-system", "fixed/runner-files"},
+                and name
+                not in {
+                    "fixed/setup-system",
+                    "fixed/runner-files",
+                    "fixed/analysis-parents",
+                },
             ),
         }
         for name, how, expected, actual, source in rows
@@ -476,6 +542,7 @@ def main(argv=None):
                 if record.get(key):
                     previous[key] = copy.deepcopy(record[key])
             record.pop("verified_setups", None)
+            record.pop("verified_runs", None)
             for scope in [
                 record,
                 *record.get("runs", {}).values(),
@@ -527,6 +594,9 @@ def main(argv=None):
             record.get("verified_setups", {}).pop(
                 lookup(facts, "system/atom_identity"), None
             )
+            _forget_runs(record, lookup(facts, "system/atom_identity"))
+        if stage == "run":
+            record.get("verified_runs", {}).pop(facts.get("tpr_sha256"), None)
         entry = {"date": _today(), "actual": yaml.safe_load(args.actual)}
         if args.action == "evidence":
             if fixed:
@@ -557,6 +627,14 @@ def main(argv=None):
         return 1
     facts = json.loads(Path(args.facts).read_text())
     results, stale = evaluate(protocol, record, args.stage, facts, args.phase)
+    if args.stage == "run":
+        excluded = [
+            item["id"]
+            for item in protocol["items"]
+            if item["stage"] == "run" and item.get("phase", args.phase) != args.phase
+        ]
+        if excluded:
+            print(f"Outside {args.phase}: {', '.join(excluded)}")
     show(results)
     open_items = [row["id"] for row in results if row["status"] not in RESOLVED]
     if args.stage == "setup":
@@ -564,11 +642,17 @@ def main(argv=None):
         verified = record.setdefault("verified_setups", {})
         if identity:
             verified.pop(identity, None)
+            if stale or open_items:
+                _forget_runs(record, identity)
             if not stale and not open_items:
                 scope = _scope(protocol, record, "setup", facts, None)
                 verified[identity] = list(facts.get("sources", []))
                 for evidence in scope["evidence"].values():
                     verified[identity].extend(evidence["files"])
+        save_record(args.protocol, record)
+    if args.stage == "run" and facts.get("tpr_sha256"):
+        scope = _scope(protocol, record, "run", facts, args.phase)
+        _record_run(record, facts, scope, not stale and not open_items)
         save_record(args.protocol, record)
     if args.output:
         payload = {"stage": args.stage, "results": results, "stale": stale}

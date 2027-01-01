@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from ..logger import generate_logger
+from ..utils.paths import fingerprint
 from ..utils.parse_top import INCLUDE, definition_end, section_name
 
 LOGGER = generate_logger(__name__)
@@ -308,6 +309,11 @@ def run(args):
     outdir.mkdir(parents=True, exist_ok=True)
 
     hybrid_name = _molecule_type(hybrid_topology)
+    hybrid_manifest = hybrid_topology.with_name("hybrid_manifest.json")
+    pair = {}
+    if hybrid_topology.name == "hybrid.itp" and hybrid_manifest.is_file():
+        source = json.loads(hybrid_manifest.read_text())
+        pair = {key: source.get(key) for key in ("ligand_a", "ligand_b")}
     output_topology = _replace_molecule_topology(
         topology.read_text(), args.ligand_moltype, hybrid_name, topology.parent
     )
@@ -322,6 +328,9 @@ def run(args):
     manifest = {
         "schema_version": 1,
         "workflow": "assemble-hybrid-system",
+        **pair,
+        "hybrid_sha256": fingerprint(hybrid_topology),
+        "atomtypes_sha256": fingerprint(hybrid_atomtypes),
         "source_moltype": args.ligand_moltype,
         "hybrid_moltype": hybrid_name,
         "endpoint_ligand_atoms": endpoint_atoms,

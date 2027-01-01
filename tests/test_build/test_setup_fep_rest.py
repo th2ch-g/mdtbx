@@ -73,6 +73,7 @@ def test_run_generates_plumed_rest_replicas(tmp_path, monkeypatch):
     def fake_run_cmd(command, **kwargs):
         calls.append((command, kwargs))
         if command[1] == "grompp":
+            kwargs["stdout"].write("grompp log\n")
             Path(command[command.index("-o") + 1]).write_text("tpr")
             if "-pp" in command:
                 source = Path(command[command.index("-p") + 1])
@@ -98,6 +99,11 @@ def test_run_generates_plumed_rest_replicas(tmp_path, monkeypatch):
     assert "nstdhdl                  = 5" in (base / "preprocess.mdp").read_text()
     assert sum(call[0][1] == "partial_tempering" for call in calls) == 4
     assert sum(call[0][1] == "grompp" for call in calls) == 5
+    assert (base / "preprocess.grompp.log").read_text() == "grompp log\n"
+    for window in manifest["windows"]:
+        assert (
+            base / window["directory"] / "rest.grompp.log"
+        ).read_text() == "grompp log\n"
 
     topology = (base / "lambda_000" / "fep_rest.top").read_text()
     assert "DUM_" in topology

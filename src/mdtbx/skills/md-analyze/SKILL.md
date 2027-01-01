@@ -10,28 +10,41 @@ additional analysis is welcome but must be labelled as such.
 
 ## Prepare the trajectory
 
+Check every parent run first when the protocol includes setup or run
+items. Keep the same history file for all transformations of one analysis.
+Use new output files, pipe the selections, and use the same group name and
+index for both the final trajectory and reduced TPR. Keep the original
+segments and the history for verification. For an unchanged TPR and
+trajectory, omit the history.
+
+Use one full-system output for recorded `trjcat` calls. Apply selections
+later with `trjconv`. For external transformations such as demultiplexing,
+use an analysis-only protocol and report the unverified parentage.
+
 1. Join segments. `trjcat` replaces overlapping times, so segments whose clocks
    all start at zero silently overwrite each other. `run_slurm.sh` continues the
    clock; for other runs, read the first and last time of every file and use
    `-settime` when they restart:
 
    ```bash
-   mdtbx cmd gmx trjcat -f prd1.xtc prd2.xtc -o joined.xtc
+   mdtbx cmd --record-analysis history.json gmx trjcat -f prd1.xtc prd2.xtc -o joined.xtc
    ```
 
    The joined duration must equal the sum of the segments. Check
    `trajectory/first_ps` and set `trajectory/last_ps` to the starting
    time plus that duration.
 
-   PaCS-MD cycles restart their clocks: use `mdtbx pacs_trjcat`.
+   PaCS-MD cycles restart their clocks. Use
+   `mdtbx pacs_trjcat --record-analysis history.json` with a verified
+   reference TPR and checked source trajectories.
 
 2. Make molecules whole, then centre, then fit. The order matters:
 
    ```bash
-   echo System | mdtbx cmd gmx trjconv -s prd1.tpr -f joined.xtc -o whole.xtc -pbc whole
-   printf 'Protein\nSystem\n' | mdtbx cmd gmx trjconv -s prd1.tpr -f whole.xtc \
+   echo System | mdtbx cmd --record-analysis history.json gmx trjconv -s prd1.tpr -f joined.xtc -o whole.xtc -pbc whole
+   printf 'Protein\nSystem\n' | mdtbx cmd --record-analysis history.json gmx trjconv -s prd1.tpr -f whole.xtc \
        -o centred.xtc -center -pbc mol -ur compact
-   printf 'Backbone\nProtein\n' | mdtbx cmd gmx trjconv -s prd1.tpr -f centred.xtc \
+   printf 'Backbone\nProtein\n' | mdtbx cmd --record-analysis history.json gmx trjconv -s prd1.tpr -f centred.xtc \
        -o fitted.xtc -fit rot+trans
    ```
 
@@ -46,7 +59,7 @@ additional analysis is welcome but must be labelled as such.
    counts, names, and order:
 
    ```bash
-   echo Protein | mdtbx cmd gmx convert-tpr -s prd1.tpr -o fitted.tpr
+   echo Protein | mdtbx cmd --record-analysis history.json gmx convert-tpr -s prd1.tpr -o fitted.tpr
    mdtbx cmd gmx editconf -f fitted.tpr -o fitted.gro
    ```
 

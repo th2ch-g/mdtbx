@@ -1,0 +1,167 @@
+"""Trace transformed GROMACS files to the original MD segments."""
+
+import json
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+from .paths import fingerprint
+
+
+def _inputs(command, flag, *, many=False):
+    if command.count(flag) != 1:
+        raise ValueError(f"Expected exactly one {flag} option")
+    files = []
+    for item in command[command.index(flag) + 1 :]:
+        if item.startswith("-"):
+            break
+        files.append(item)
+    if not files or not many and len(files) != 1:
+        raise ValueError(f"Invalid file list after {flag}")
+    return files
+
+
+def _append_step(history, step):
+    path = Path(history)
+    steps = json.loads(path.read_text()) if path.exists() else []
+    if not isinstance(steps, list):
+        raise ValueError(f"Invalid analysis history: {history}")
+    steps.append(step)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(steps, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def record_pacs(history, args, cycles, reference, topology, trajectory):
+    _append_step(
+        history,
+        {
+            "command": ["mdtbx", "pacs_trjcat"],
+            "trajectories": [
+                fingerprint(f) for files in cycles.values() for f in files
+            ],
+            "tpr": fingerprint(reference),
+            "index": fingerprint(args.index) if args.index else None,
+            "selections": [
+                args.fit_selection,
+                args.centering_selection,
+                args.keep_selection,
+            ],
+            "skip": args.skip,
+            "pbc": args.pbc,
+            "output_tpr": fingerprint(topology),
+            "output": fingerprint(trajectory),
+        },
+    )
+
+
+@contextmanager
+def record_analysis(history, command):
+    if not history:
+        yield {}
+        return
+    if (
+        len(command) < 2
+        or command[0] != "gmx"
+        or command[1] not in {"trjcat", "trjconv", "convert-tpr"}
+    ):
+        raise ValueError("Record only gmx trjcat, trjconv or convert-tpr")
+    tool = command[1]
+    output = Path(_inputs(command, "-o")[0])
+    inputs = (
+        [] if tool == "convert-tpr" else _inputs(command, "-f", many=tool == "trjcat")
+    )
+    tpr = _inputs(command, "-s")[0] if tool != "trjcat" else None
+    index = _inputs(command, "-n")[0] if "-n" in command else None
+    if tool == "trjcat" and ("-demux" in command or index):
+        raise ValueError("Record trjcat with full segments and a single output")
+    path = Path(history)
+    if path.resolve() == output.resolve() or output.exists():
+        raise ValueError(f"Use a new output file distinct from the history: {output}")
+    options = {}
+    if tool != "trjcat" or "-settime" in command:
+        if sys.stdin.isatty():
+            raise ValueError(
+                "Pipe the group selections or times to the recorded command"
+            )
+        options["input"] = sys.stdin.read()
+    step = {
+        "command": command,
+        "trajectories": [fingerprint(f) for f in inputs],
+        "tpr": fingerprint(tpr) if tpr else None,
+        "index": fingerprint(index) if index else None,
+        "selections": [
+            s.strip() for s in options.get("input", "").splitlines() if s.strip()
+        ],
+    }
+    if index and tool != "trjcat" and step["selections"]:
+        from .gmx import gmx_groups, gmx_group
+
+        groups = gmx_groups(index)
+        number, atoms = gmx_group(groups, step["selections"][-1].strip())
+        step["group_number"] = number
+        if all(i == atom for i, atom in enumerate(atoms)):
+            step["ordered_count"] = len(atoms)
+    yield options
+    step["output"] = fingerprint(output)
+    _append_step(path, step)
+
+
+def analysis_parents(facts, runs):
+    """Propagate source TPRs and output selections through the recorded steps."""
+    try:
+        return _trace(facts, runs)
+    except (KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ValueError("Invalid analysis history or run record") from error
+
+
+def _trace(facts, runs):
+    topologies = {key: (key, None) for key in runs}
+    trajectories = {}
+    for key, run in runs.items():
+        for digest in run["trajectories"]:
+            trajectories.setdefault(digest, (set(), None))[0].add(key)
+    for step in facts.get("history", []):
+        tool = step["command"][1]
+        inputs = [trajectories.get(digest) for digest in step["trajectories"]]
+        ref = topologies.get(step["tpr"])
+        groups = step["selections"]
+        group = (
+            (step.get("group_number", groups[-1].strip().casefold()), step["index"])
+            if groups
+            else None
+        )
+        if group in (("system", None), ("0", None)):
+            group = None
+        if (
+            ref
+            and ref[1] is None
+            and step.get("ordered_count")
+            and step["ordered_count"] == runs[ref[0]]["atoms"]
+        ):
+            group = None
+        output = step["output"]
+        if tool == "convert-tpr":
+            if ref and groups:
+                topologies[output] = (ref[0], group or ref[1])
+        elif inputs and all(inputs):
+            parents = set.union(*(i[0] for i in inputs))
+            selection = inputs[0][1]
+            if tool == "trjcat" and all(i[1] == selection for i in inputs):
+                trajectories[output] = (parents, selection)
+            elif (
+                tool in {"trjconv", "pacs_trjcat"}
+                and ref
+                and ref[0] in parents
+                and ref[1] == selection
+                and all(i[1] == selection for i in inputs)
+                and groups
+            ):
+                trajectories[output] = (parents, group or selection)
+                if tool == "pacs_trjcat":
+                    topologies[step["output_tpr"]] = (ref[0], group or selection)
+    ref = topologies.get(facts.get("tpr_sha256"))
+    data = trajectories.get(facts.get("trajectory_sha256"))
+    if not ref or not data or ref[0] not in data[0] or ref[1] != data[1]:
+        return set()
+    return data[0]

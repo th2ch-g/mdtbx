@@ -52,12 +52,21 @@ constraints). Only bonded terms of the dummy atoms may differ.
 
 ## 3. Run
 
+For both routes, set `--rbfe-leg complex` or `--rbfe-leg solvent` at setup.
+Use the same ordered `--ligand-a A --ligand-b B` as in the mapping and
+combination. With the assembled PMX files, setup can read both identifiers
+from the mapping via `assembly_manifest.json`. Keep both hybrid includes
+and the assembly manifest with `dual.top`. For other dual-state topologies,
+supply both names and verify the mapping yourself. Inspect the structures
+to confirm the declared roles. Standalone transformations without a leg
+can be analyzed individually.
+
 `setup_fep --mode transform` with `run_fep` and `analyze_fep` is the plain
 route. FEP/REST also heats the region around the change:
 
 ```bash
 mdtbx setup_fep_rest -f prd.mdp -p dual/dual.top -c eq0/02_npt/stage.gro --replicas 32 \
-    --max-temperature 1200 --hot-distance 0.4 --gmx gmx_mpi -o fep_rest
+    --rbfe-leg complex --ligand-a A --ligand-b B --max-temperature 1200 --hot-distance 0.4 --gmx gmx_mpi -o fep_rest
 mdtbx run_fep --path fep_rest --multidir --replex 1000 --ntomp 1
 mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
 ```
@@ -66,8 +75,9 @@ mdtbx analyze_fep_rest --path fep_rest -b 2000 --convergence-blocks 4
   `-hrex`, `run_fep` runs a control with equal Hamiltonians with two ranks.
   Use `{ntmpi}` in a custom launcher so the rank count can change.
 - Check setup for every scaled replica with its own TPR and preprocessing
-  log. The charges and LJ tables change its system identity. Get explicit
-  approval for any non-neutral intermediate and record the measured
+  log (`lambda_NNN/fep_rest.grompp.log`). The charges and LJ tables change
+  its system identity. Get explicit approval for any non-neutral
+  intermediate and record the measured
   difference for that replica before running the production checks.
 - Keep the generated `plumed.dat`. It records the first atom's x coordinate
   in nm without bias at the `--nstdhdl` interval. An empty action list can

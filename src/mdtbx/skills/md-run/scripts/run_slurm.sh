@@ -15,9 +15,12 @@ GROMACS_BIN="${GROMACS_BIN:-/path/to/installer/gmx}"
 MINIMIZATION_GROMACS_BIN="${MINIMIZATION_GROMACS_BIN:-$GROMACS_BIN}"
 # Slurm runs a copy of this file in its spool directory, so the inputs are
 # looked for where sbatch was called instead.
-SCRIPT_DIR="$(cd "${SLURM_SUBMIT_DIR:-$(dirname "${BASH_SOURCE[0]}")}" && pwd -P)"
-SYSTEM_DIR="${SYSTEM_DIR:-$SCRIPT_DIR}"
 SCRIPT_FILE="$(realpath "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname "$SCRIPT_FILE")"
+if [[ "${SCRIPT_FILE##*/}" == slurm_script && -n "${SLURM_SUBMIT_DIR:-}" ]]; then
+    SCRIPT_DIR="$SLURM_SUBMIT_DIR"
+fi
+SYSTEM_DIR="${SYSTEM_DIR:-$SCRIPT_DIR}"
 MAXWARN="${MAXWARN:-0}"
 PRODUCTION_PREFIX="${PRODUCTION_PREFIX:-prd}"
 PRODUCTION_SEGMENTS="${PRODUCTION_SEGMENTS:-10}"
@@ -95,6 +98,7 @@ for file in gmx.gro gmx.top index.ndx mini.mdp \
 done
 
 if $CHECK_ONLY; then
+    echo "System directory: $(realpath "$SYSTEM_DIR")"
     echo "Configuration is valid. Planned stages:"
     echo "  mini eq1 eq2 eq3 eq4 eq5 eq6"
     echo "  ${PRODUCTION_PREFIX}1..${PRODUCTION_PREFIX}${PRODUCTION_SEGMENTS}"
@@ -126,6 +130,7 @@ validate_stage() {
     [[ -s "${stage}.edr" ]] || fail "Missing energy file: ${stage}.edr"
     awk '
         $1 == "epsilon-rf" {next}
+        /^[[:space:]]*GROMACS reminds you:/ {next}
         /LINCS WARNING|constraint failure|can not be settled|cannot be settled|force on at least one atom is not finite/ {invalid=1}
         tolower($0) ~ /(^|[[:space:]])[+-]?(nan|inf|infinity)([[:space:]]|$)/ {invalid=1}
         END {exit invalid}

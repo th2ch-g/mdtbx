@@ -1,5 +1,4 @@
 import argparse
-import re
 from pathlib import Path
 import tempfile
 
@@ -12,7 +11,11 @@ from ..utils.common_args import (
     add_topology_arg,
     add_trajectory_arg,
 )
-from ..utils.gmx import gmx_index_args
+from ..utils.gmx import (
+    gmx_index_args,
+    gmx_groups as _gmx_groups,
+    gmx_group as _gmx_group,
+)
 from ..utils.mdtraj import select_atom_indices
 from ..utils.numpy_io import save_npy, save_npz
 from ..utils.paths import ensure_output_parent
@@ -115,34 +118,6 @@ def _load_gmx_projections(path, n_components):
     if not np.array_equal(blocks[:, :, 0], np.tile(blocks[0, :, 0], (n_components, 1))):
         raise ValueError(f"Projection blocks in {path} have different times")
     return blocks[:, :, 1].T
-
-
-def _gmx_groups(index):
-    groups = []
-    for line in Path(index).read_text().splitlines():
-        line = line.partition(";")[0].strip()
-        if match := re.fullmatch(r"\[(.+)\]", line):
-            groups.append((match[1].strip(), []))
-        elif line:
-            if not groups:
-                raise ValueError(f"Missing GROMACS group header in {index}")
-            groups[-1][1].extend(int(field) - 1 for field in line.split())
-    return groups
-
-
-def _gmx_group(groups, selection):
-    key = selection.casefold()
-    if key.isdigit():
-        matches = [int(key)] if int(key) < len(groups) else []
-    else:
-        matches = [i for i, (name, _) in enumerate(groups) if name.casefold() == key]
-    if len(matches) != 1:
-        raise ValueError(f"Unknown or ambiguous GROMACS group: {selection}")
-    number = matches[0]
-    atoms = np.array(groups[number][1], dtype=int)
-    if not atoms.size or np.any(atoms < 0):
-        raise ValueError(f"Invalid GROMACS group: {selection}")
-    return number, atoms
 
 
 def _source_metadata(path, indices):

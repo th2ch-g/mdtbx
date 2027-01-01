@@ -22,11 +22,20 @@ this directory (`mdtbx skill md-check --path`).
    facts.py -s prd1.tpr -g prd1.log --mdrun-log prd1.mdrun.log \
        --grompp-log prd1.grompp.log -e prd1.edr -o facts-prd1.json
    # analysis: the trajectory that was analysed
-   facts.py -s fitted.tpr -f fitted.xtc -o facts-analysis.json
+   facts.py -s fitted.tpr -f fitted.xtc --history history.json -o facts-analysis.json
    ```
 
    The TPR and the trajectory must contain the same atoms; for a reduced
    trajectory use the reduced TPR written in `md-analyze`.
+   For protocols covering setup or runs, check each source segment with
+   `--stage run` before analysis. The runner records trajectory hashes.
+   For other engines also give the original trajectory to `facts.py -f`
+   with the run log. Use `--phase production` for production data.
+   An analysis of unchanged files can omit `--history`. For a derived
+   trajectory, pass the history from `md-analyze`. Use
+   `--analysis-phase equilibration` when inspecting equilibration data.
+   An analysis-only protocol checks the files as supplied and cannot
+   establish their parent runs.
    Check the exit status of `grompp` first. Use the TPR and complete combined
    log from that invocation. The log must identify grompp and show completion.
    A banner from another GROMACS tool cannot establish preprocessing.

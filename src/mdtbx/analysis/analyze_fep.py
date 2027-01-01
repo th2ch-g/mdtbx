@@ -229,6 +229,7 @@ def run(args):
         "partial": partial,
         "method": "BAR",
         "mode": manifest["mode"],
+        "rbfe": manifest.get("rbfe"),
         "delta_g_kj_mol": delta_g,
         "uncertainty_kj_mol": uncertainty,
         "delta_g_kcal_mol": delta_g * KJ_TO_KCAL,

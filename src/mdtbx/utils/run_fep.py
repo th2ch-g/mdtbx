@@ -5,7 +5,13 @@ import subprocess
 from pathlib import Path
 
 from ..logger import generate_logger
-from .fep import load_fep_manifest, require_correct_lj_pme, verify_fep_window
+from .fep import (
+    load_fep_manifest,
+    record_window,
+    require_correct_lj_pme,
+    verify_fep_window,
+    verify_window_record,
+)
 from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -184,16 +190,47 @@ def _check_hrex(args, gmx):
     run_cmd(["bash", str(script), gmx, *launcher], log="HREX control passed")
 
 
-def _run_windows(command, selected, deffnm, gmx, cwd=None):
+def _run_windows(command, selected, manifest, gmx, cwd=None):
+    deffnm = manifest["deffnm"]
     stderr = selected[0][1] / f"{deffnm}.mdrun.log"
+    continuing = "-cpi" in command
+    if continuing:
+        for index, directory in selected:
+            finished = verify_window_record(
+                manifest, directory, index, allow_pending=True
+            )
+            if not finished and directory != stderr.parent and stderr.exists():
+                # A hard kill can interrupt distribution of the previous MPI log.
+                target = directory / stderr.name
+                if not target.exists() or stderr.read_bytes().startswith(
+                    target.read_bytes()
+                ):
+                    shutil.copyfile(stderr, target)
+    for index, directory in selected:
+        record_window(manifest, directory, index, pending=True)
+    mode = "a" if continuing else "w"
     try:
-        with stderr.open("w") as stream:
-            run_cmd(command, cwd=cwd, stderr=stream)
+        with stderr.open(mode) as stream:
+            start = stream.tell()
+            if start:
+                stream.write("\n")
+                stream.flush()
+            try:
+                run_cmd(command, cwd=cwd, stderr=stream)
+            finally:
+                stream.flush()
+                for _, directory in selected[1:]:
+                    with (
+                        stderr.open("rb") as source,
+                        (directory / stderr.name).open(mode + "b") as target,
+                    ):
+                        source.seek(start)
+                        shutil.copyfileobj(source, target)
     except subprocess.CalledProcessError:
         LOGGER.error("See %s for mdrun diagnostics", stderr)
         raise
-    for _, directory in selected[1:]:
-        shutil.copyfile(stderr, directory / stderr.name)
+    for index, directory in selected:
+        record_window(manifest, directory, index)
     progress = []
     for index, directory in selected:
         result = verify_fep_window(gmx, directory, deffnm, index)
@@ -282,7 +319,7 @@ def run(args):
                 )
             _check_hrex(args, gmx)
             command.extend(["-plumed", str(plumed_file), "-hrex", "-dlb", "no"])
-        progress = _run_windows(command, selected, deffnm, gmx)
+        progress = _run_windows(command, selected, manifest, gmx)
         return {
             "windows": [index for index, _directory in selected],
             "progress": progress,
@@ -304,6 +341,6 @@ def run(args):
         if not args.no_continue and checkpoint.is_file():
             command.extend(["-cpi", checkpoint.name])
         progress.extend(
-            _run_windows(command, [(index, directory)], deffnm, gmx, directory)
+            _run_windows(command, [(index, directory)], manifest, gmx, directory)
         )
     return {"windows": [index for index, _directory in selected], "progress": progress}

@@ -46,11 +46,6 @@
   when:
     mdp:
       awh: "true"
-- method: Alchemical free-energy simulation
-  cite: [shirts2008mbar]
-  when:
-    mdp:
-      free-energy: yes|expanded
 
 - method: ff14SB protein force field
   cite: [maier2015ff14sb]
@@ -168,14 +163,14 @@
   when:
     used: boltz-?2
 
-- method: Free-energy setup and analysis with MBAR
+- method: Multistate Bennett acceptance ratio
   cite: [shirts2008mbar]
   when:
-    used: analyze_fep|analyze_abfe|analyze_rbfe|run_abfe|pymbar
+    used: mbar|pymbar
 - method: Bennett acceptance ratio
   cite: [bennett1976bar]
   when:
-    used: analyze_fep_rest|bar
+    used: analyze_fep|analyze_fep_rest|analyze_abfe|bar
 - method: Boresch restraints
   cite: [boresch2003absolute]
   when:

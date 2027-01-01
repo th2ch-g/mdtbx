@@ -6,6 +6,12 @@ similar observables are calculated with GROMACS, MDTraj, or MDAnalysis, which
 are part of the environment; the skill explains periodic boundaries, fitting,
 units, and convergence.
 
+For checked analyses of simulated data, verify the parent runs first.
+Record each transformation with ``mdtbx cmd --record-analysis history.json``
+or ``mdtbx pacs_trjcat --record-analysis history.json``. Supply
+``--history history.json`` to ``facts.py`` with the final TPR and trajectory.
+See ``mdtbx skill md-analyze`` for the complete sequence.
+
 .. code-block:: console
 
    $ pixi run mdtbx cmd gmx trjconv -s prd1.tpr -f prd.xtc -pbc mol -center -o whole.xtc

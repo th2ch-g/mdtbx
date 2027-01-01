@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis import analyze_fep
+from mdtbx.utils.fep import record_window
 
 
 pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
@@ -17,6 +18,8 @@ def _fep_setup(tmp_path):
         name = f"lambda_{index:03d}"
         directory = base / name
         directory.mkdir()
+        (directory / "fep.tpr").write_text("tpr")
+        (directory / "fep.mdrun.log").write_text("")
         (directory / "fep.xvg").write_text(
             "".join(f"{step / 10} 0\n" for step in range(11))
         )
@@ -32,7 +35,14 @@ def _fep_setup(tmp_path):
         "windows": windows,
     }
     (base / "fep_manifest.json").write_text(json.dumps(manifest))
+    _record(base)
     return base
+
+
+def _record(base):
+    manifest = json.loads((base / "fep_manifest.json").read_text())
+    for window in manifest["windows"]:
+        record_window(manifest, base / window["directory"], window["index"])
 
 
 def _args(base, **overrides):
@@ -46,6 +56,36 @@ def _args(base, **overrides):
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+@pytest.mark.parametrize("suffix", ["xvg", "tpr", "mdrun.log", "log"])
+def test_rejects_swapped_window_files_even_for_partial_analysis(tmp_path, suffix):
+    base = _fep_setup(tmp_path)
+    path = base / "lambda_000" / f"fep.{suffix}"
+    path.write_text(path.read_text().replace(" 0\n", " 9\n") + "# changed\n")
+    with pytest.raises(ValueError, match="Changed window output|recorded run"):
+        analyze_fep.run(_args(base, allow_partial=True))
+
+
+def test_record_is_required_and_bound_to_the_manifest(tmp_path):
+    base = _fep_setup(tmp_path)
+    path = base / "fep_manifest.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"run_id": "other"}))
+    with pytest.raises(ValueError, match="recorded run"):
+        analyze_fep.run(_args(base))
+    (base / "lambda_000/fep.run.json").unlink()
+    with pytest.raises(ValueError, match="Missing run record"):
+        analyze_fep.run(_args(base))
+
+
+def test_unfinished_window_can_only_return_partial(tmp_path, monkeypatch):
+    base = _fep_setup(tmp_path)
+    manifest = json.loads((base / "fep_manifest.json").read_text())
+    record_window(manifest, base / "lambda_001", 1, pending=True)
+    with pytest.raises(RuntimeError, match="Unfinished window"):
+        analyze_fep.run(_args(base))
+    monkeypatch.setattr(analyze_fep, "_bar_estimate", lambda *a: (1.0, 0.1, ""))
+    assert analyze_fep.run(_args(base, allow_partial=True))["partial"]
 
 
 def test_parse_total_accepts_gromacs_bar_table():
@@ -133,6 +173,7 @@ def test_incomplete_window_requires_explicit_partial_analysis(tmp_path, monkeypa
     log = base / "lambda_001" / "fep.log"
     log.write_text(log.read_text().replace("10 1.0", "5 0.5"))
     log.with_suffix(".xvg").write_text("".join(f"{i / 10} 0\n" for i in range(6)))
+    _record(base)
     with pytest.raises(RuntimeError, match="expected step 10, last step 5"):
         analyze_fep.run(_args(base))
     assert not (base / "bar.json").exists()
@@ -145,6 +186,7 @@ def test_missing_tail_requires_explicit_partial_analysis(tmp_path, monkeypatch, 
     base = _fep_setup(tmp_path)
     path = base / "lambda_001/fep.xvg"
     path.write_text("".join(f"{i / 10} 0\n" for i in range(6)))
+    _record(base)
     calls = []
 
     def estimate(*args):
@@ -176,6 +218,7 @@ def test_bad_sample_grid_stops_even_partial_analysis(tmp_path, damage):
     else:
         rows.insert(0, '@ subtitle "T = 310 (K) state 0: fep-lambda = 0"')
     path.write_text("\n".join(rows))
+    _record(base)
     with pytest.raises(ValueError, match="fep.xvg"):
         analyze_fep.run(_args(base, begin=0.6, allow_partial=True))
 
@@ -197,5 +240,6 @@ def test_time_step_mismatch_at_equal_step_count(tmp_path, monkeypatch):
     log.write_text(
         log.read_text().replace("dt = 0.1", "dt = 0.2").replace("10 1.0", "10 2.0")
     )
+    _record(base)
     with pytest.raises(ValueError, match="dt_ps"):
         analyze_fep.run(_args(base, allow_partial=True))

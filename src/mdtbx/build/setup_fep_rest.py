@@ -3,11 +3,14 @@ import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 from ..logger import generate_logger
 from ..utils.fep import (
     FEP_MANIFEST,
     FEP_SCHEMA_VERSION,
+    add_rbfe_args,
+    rbfe_metadata,
     format_lambdas,
     render_fep_mdp,
     require_correct_lj_pme,
@@ -30,6 +33,8 @@ from ..utils.fep_rest import (
     unify_fep_rest_charges,
 )
 from ..utils.fep_schedule import load_optimized_schedule
+from ..utils.gmx import grompp_log
+from ..utils.paths import fingerprint
 from ..utils.partial_tempering import run as mark_partial_tempering
 from ..utils.proc import run_cmd
 from .setup_fep import _existing_file
@@ -121,6 +126,7 @@ def add_subcmd(subparsers):
         action="store_true",
         help="Generate topologies and MDP files without final TPR files",
     )
+    add_rbfe_args(parser)
     parser.set_defaults(func=run)
 
 
@@ -180,7 +186,8 @@ def _grompp(
         command.extend(["-n", str(index)])
     if processed is not None:
         command.extend(["-pp", str(processed)])
-    run_cmd(command, cwd=cwd)
+    with grompp_log(output) as capture:
+        run_cmd(command, cwd=cwd, **capture)
 
 
 def _mark_hot_region(args, processed_topology, structure, underlined_topology):
@@ -274,6 +281,7 @@ def run(args):
     _validate_args(args)
     mdp_path = _existing_file(args.mdp, "MDP file")
     topology = _existing_file(args.topology, "Topology")
+    rbfe = rbfe_metadata(args, topology, "transform")
     structure = _existing_file(args.structure, "Structure")
     b_structure = (
         _existing_file(args.b_structure, "State-B structure")
@@ -466,8 +474,13 @@ def run(args):
             }
         )
 
+        if not args.no_tpr:
+            windows[-1]["tpr_sha256"] = fingerprint(output_mdp.with_suffix(".tpr"))
+
     manifest = {
         "schema_version": FEP_SCHEMA_VERSION,
+        "run_id": uuid4().hex,
+        "rbfe": rbfe,
         "workflow": "fep-rest",
         "mode": "transform",
         "topology": str(topology),

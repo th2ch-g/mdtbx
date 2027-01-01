@@ -14,6 +14,9 @@ def mdrun_diagnostics(text, mdrun_log=None):
     diagnostics = [re.sub(r"(?m)^[ \t]*epsilon-rf\s*=.*$", "", text)]
     if mdrun_log:
         diagnostics.append(Path(mdrun_log).read_text(errors="replace"))
+    diagnostics = [
+        re.sub(r"(?m)^[ \t]*GROMACS reminds you:.*$", "", log) for log in diagnostics
+    ]
     steps = re.findall(r"^\s+Step\s+Time\s*\n\s*(\d+)\s+(\S+)", text, re.MULTILINE)
     version = re.search(r"GROMACS version:\s+(\S+)", text)
     force = re.search(r"Maximum force\s*=\s*(\S+)", text)

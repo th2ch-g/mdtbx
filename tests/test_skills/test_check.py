@@ -1,6 +1,7 @@
 """Deliberately wrong systems, runs, and records must stop the workflow."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -606,6 +607,57 @@ def test_run_checks_the_verified_setup_and_its_sources(tmp_path):
     file.write_text(json.dumps(run))
     tpr.write_bytes(b"changed")
     assert _statuses(tmp_path, path, "run")[0] == 1
+
+
+def test_analysis_requires_a_current_verified_run(tmp_path):
+    path = _protocol(tmp_path)
+    protocol = check.load_protocol(path)
+    protocol["items"] = [protocol["items"][3]]
+    protocol["items"][0]["phase"] = "production"
+    Path(path).write_text(yaml.safe_dump(protocol))
+    check.main(["approve", path])
+    source = tmp_path / "segment.xtc"
+    source.write_text("trajectory")
+    run = {
+        "runner_phase": "production",
+        "system": {"atom_identity": "system"},
+        "tpr_sha256": "input",
+        "runner_trajectories": facts_module._sources([source]),
+        "mdp": {"integrator": "md", "nsteps": 10, "ref-t": [310]},
+        "log": {
+            "finished": True,
+            "last_step": 10,
+            "not_finite": False,
+            "lincs_warnings": 0,
+        },
+    }
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(run))
+    invocation = ["run", path, "--stage", "run", "--facts", str(facts), "--phase"]
+    with pytest.raises(check.ProtocolError, match="Runner stage"):
+        check.main([*invocation, "equilibration"])
+    assert check.main([*invocation, "production"]) == 0
+    analysis = {
+        "tpr_sha256": "input",
+        "trajectory_sha256": facts_module.fingerprint(source),
+        "trajectory": {"gaps": 0, "repeated_or_backward": 0, "frames": 41},
+    }
+
+    def verify(**changes):
+        facts.write_text(json.dumps(analysis | changes))
+        return _statuses(tmp_path, path, "analysis")[0]
+
+    assert verify() == 0
+    assert verify(analysis_phase="equilibration") == 1
+    assert verify(tpr_sha256="other") == 1
+    assert verify(trajectory_sha256="other") == 1
+    source.write_text("changed")
+    assert verify() == 1
+    source.write_text("trajectory")
+    run["log"]["finished"] = False
+    facts.write_text(json.dumps(run))
+    assert check.main([*invocation, "production"]) == 1
+    assert verify() == 1
 
 
 def test_run_diagnostics_detect_mixed_stages_and_preprocessing_failure(tmp_path):

@@ -53,6 +53,39 @@ cmd.save("in.pdb", "target")
     }
     assert {("ACE", "C"), ("ACE", "H1"), ("NME", "N"), ("NME", "C")} <= names
 
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mdtbx",
+            "find_bond",
+            "-s",
+            "capped.pdb",
+            "-op",
+            "prepared.pdb",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    (tmp_path / "test.in").write_text(
+        "source leaprc.protein.ff14SB\np = loadpdb prepared.pdb\n"
+        "saveamberparm p peptide.parm7 peptide.rst7\nquit\n"
+    )
+    subprocess.run(
+        ["tleap", "-f", "test.in"], cwd=tmp_path, check=True, capture_output=True
+    )
+    import parmed
+
+    peptide = parmed.load_file(str(tmp_path / "peptide.parm7"))
+    assert [r.name for r in peptide.residues] == ["ACE", "ALA", "SER", "NME"]
+    assert not any(a.name == "OXT" for a in peptide.atoms)
+    assert {
+        frozenset((b.atom1.residue.idx, b.atom2.residue.idx))
+        for b in peptide.bonds
+        if b.atom1.residue is not b.atom2.residue
+    } == {frozenset((0, 1)), frozenset((1, 2)), frozenset((2, 3))}
+
 
 def test_ter_records_separate_chains_but_not_caps(tmp_path):
     path = tmp_path / "capped.pdb"

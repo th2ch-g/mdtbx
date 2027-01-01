@@ -35,7 +35,12 @@ intermediates until the checks pass. Look up arguments with
 6. **Restrain**: `mdtbx gen_posres -p run/gmx.top -s "protein and backbone" -o run/posres`.
    This is mdtbx selection syntax. It fails on an empty selection. Terminal caps
    count as protein, and atoms of ACE and NME with backbone names are included;
-   agree on whether they should be.
+   agree on whether they should be. The protein list excludes unrecognized
+   modified residues. If the command reports a peptide-like residue, check
+   its identity and include it explicitly, for example with
+   `(protein and backbone) or (resname XXX and name N CA C O)`.
+   To exclude it deliberately use `protein and backbone and not resname XXX`.
+   Check both the atom count and residue coverage.
 7. **Copy the mdp files** from `mdp/solution` in this skill and set the approved
    values. GROMACS treats `ref_t` and `ref-t` as one option: edit the existing
    line, never add a second.
