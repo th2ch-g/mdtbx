@@ -231,6 +231,49 @@ def _variance_of_mean(series):
     return _statistical_inefficiency(series) * float(np.var(series)) / len(series)
 
 
+def _bar_pair(forward, reverse):
+    from pymbar import MBAR, bar
+    from pymbar.utils import BoundsError, ConvergenceError, DataError, ParameterError
+
+    if not np.isfinite(forward).all() or not np.isfinite(reverse).all():
+        raise ValueError("Non-finite reduced work")
+    if np.ptp(forward) < 1e-8 and np.ptp(reverse) < 1e-8:
+        if abs(forward.mean() + reverse.mean()) > 1e-6:
+            raise ValueError("Inconsistent constant forward and reverse work")
+        return float(forward.mean()), 1.0
+
+    # PyMBAR's bar_overlap uses an assert for this two-state consistency check.
+    # It must also run under python -O. Each sample's own potential is the zero.
+    counts = np.array([len(forward), len(reverse)])
+    potentials = np.zeros((2, counts.sum()))
+    potentials[1, : counts[0]] = forward
+    potentials[0, counts[0] :] = reverse
+    try:
+        delta_f = float(bar(forward, reverse, compute_uncertainty=False)["Delta_f"])
+        if not math.isfinite(delta_f):
+            raise ValueError("Non-finite BAR estimate")
+        model = MBAR(potentials, counts)
+        mbar_f = float(model.f_k[1] - model.f_k[0])
+        if not np.isclose(mbar_f, delta_f):
+            raise ValueError(
+                f"BAR ({delta_f:.10g} kT) and MBAR ({mbar_f:.10g} kT) disagree"
+            )
+        overlap = float(model.compute_overlap()["scalar"])
+    except (
+        AssertionError,
+        ArithmeticError,
+        np.linalg.LinAlgError,
+        BoundsError,
+        ConvergenceError,
+        DataError,
+        ParameterError,
+    ) as error:
+        raise ValueError(f"PyMBAR failed ({type(error).__name__})") from error
+    if not math.isfinite(overlap) or overlap <= 0:
+        raise ValueError(f"Invalid overlap estimate ({overlap})")
+    return delta_f, overlap
+
+
 def _calculate_bar(
     energy_paths,
     state_count,
@@ -239,8 +282,6 @@ def _calculate_bar(
     end,
     subsample,
 ):
-    from pymbar.other_estimators import bar, bar_overlap
-
     beta = 1.0 / (GAS_CONSTANT_KJ * temperature)
     pair_results = []
     total = 0.0
@@ -259,19 +300,19 @@ def _calculate_bar(
             )
             for source, target in ((state, state + 1), (state + 1, state))
         )
-        if np.ptp(forward) < 1e-8 and np.ptp(reverse) < 1e-8:
-            if abs(forward.mean() + reverse.mean()) > 1e-6:
-                raise ValueError(
-                    f"States {state} and {state + 1} have no phase-space overlap"
-                )
-            delta_f = float(forward.mean())
-            overlap = 1.0
-        else:
-            delta_f = float(bar(forward, reverse, compute_uncertainty=False)["Delta_f"])
-            overlap = float(bar_overlap(forward, reverse))
-        if not math.isfinite(delta_f):
-            raise ValueError(f"BAR failed for states {state} and {state + 1}")
-        response_a, response_b = _bar_influence(forward, reverse, delta_f)
+        try:
+            delta_f, overlap = _bar_pair(forward, reverse)
+            response_a, response_b = _bar_influence(forward, reverse, delta_f)
+        except ValueError as error:
+            interval = (
+                f"{begin:g} to {end:g} ps" if end is not None else f"from {begin:g} ps"
+            )
+            raise ValueError(
+                f"Cannot verify FEP/REST overlap for states {state} and {state + 1} "
+                f"({interval}, {len(forward)} forward and {len(reverse)} reverse samples). "
+                f"{error}. Check rerun energies and exchange statistics. "
+                "If sampling is insufficient, add intermediate windows or extend sampling."
+            ) from error
         responses[state] = responses[state] + response_a
         responses[state + 1] = responses[state + 1] + response_b
         uncertainty = (

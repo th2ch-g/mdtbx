@@ -73,9 +73,12 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
    for the production phase. Include `--mdrun-log` if available.
    Compare the final step against the target and discard the same time
    in every window. A finished process can have stopped early.
-3. Neighbouring windows overlap: read the per-pair ΔG, its error, and the
-   histograms in `bar_histogram.xvg`. A pair whose histograms do not overlap has
-   a meaningless error estimate, however small.
+3. Check neighbouring windows. For standard FEP, inspect the per-pair ΔG,
+   its error and the histograms in `bar_histogram.xvg`. For FEP/REST, read
+   `pairs[].overlap` and the accepted exchange counts. If BAR and two-state
+   MBAR disagree, analysis stops and identifies the pair and time interval.
+   Inspect the rerun energies for both directions. Do not report a binding
+   estimate from a failed pair or a failed convergence block.
 4. Forward and block estimates agree (`--convergence-blocks`).
 5. Independent repeats agree. The BAR error of one run is a lower bound.
 6. A cycle that must close, closes.

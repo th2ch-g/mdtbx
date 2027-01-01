@@ -238,6 +238,44 @@ def test_disjoint_states_are_rejected(tmp_path):
         analyze_fep_rest._calculate_bar(paths, 2, 300.0, 0.0, None, 1)
 
 
+def test_inconsistent_bar_overlap_identifies_pair_and_interval(tmp_path):
+    from mdtbx.config import GAS_CONSTANT_KJ
+
+    rt = GAS_CONSTANT_KJ * 310.0
+    zero = _energy(tmp_path / "zero.xvg", [0.0] * 4)
+    paths = {(i, j): zero for i in range(3) for j in range(3)}
+    paths[1, 2] = _energy(tmp_path / "forward.xvg", [0, rt, 2 * rt, 0])
+    paths[2, 1] = _energy(tmp_path / "reverse.xvg", [0, 60 * rt, 1000 * rt, 0])
+    with pytest.raises(
+        ValueError,
+        match=r"overlap.*states 1 and 2.*1 to 2 ps.*BAR .* and MBAR .* disagree",
+    ):
+        analyze_fep_rest._calculate_bar(paths, 3, 310.0, 1.0, 2.0, 1)
+
+
+def test_overlap_matches_pymbar_for_unequal_sample_counts():
+    import numpy as np
+    from pymbar.other_estimators import bar, bar_overlap
+
+    forward = np.array([0.3, 0.1, 1.2, -0.5, 0.9])
+    reverse = np.array([-0.4, 0.0, 0.5])
+    delta_f, overlap = analyze_fep_rest._bar_pair(forward, reverse)
+    assert delta_f == pytest.approx(bar(forward, reverse)["Delta_f"])
+    assert overlap == pytest.approx(bar_overlap(forward, reverse))
+
+
+@pytest.mark.parametrize("overlap", [0.0, float("nan")])
+def test_invalid_overlap_cannot_produce_a_result(monkeypatch, overlap):
+    import numpy as np
+    import pymbar
+
+    monkeypatch.setattr(
+        pymbar.MBAR, "compute_overlap", lambda self: {"scalar": overlap}
+    )
+    with pytest.raises(ValueError, match="Invalid overlap"):
+        analyze_fep_rest._bar_pair(np.array([0.0, 1.0]), np.array([1.0, 0.0]))
+
+
 def test_non_finite_energies_are_rejected(tmp_path):
     path = _energy(tmp_path / "nan.xvg", [1.0, float("nan"), 3.0])
 
