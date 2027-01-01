@@ -105,12 +105,12 @@ msgstr "互換性"
 
 #: ../../development.rst:84
 msgid ""
-"The project currently fixes Python to version 3.10 and supports Linux "
+"The project supports Python 3.10 or later on Linux "
 "x86-64, macOS Apple silicon, and macOS Intel. Preserve command-line "
 "compatibility when changing option names or defaults. Update the skills, "
 "command tests, and reference pages together when behavior changes."
 msgstr ""
-"現在はPython 3.10に固定し、Linux x86-64、macOS Apple silicon、macOS "
+"Python 3.10以降で、Linux x86-64、macOS Apple silicon、macOS "
 "Intelに対応しています。option名や既定値を変更するときは、command "
 "lineの互換性を保ちます。動作が変わるときは、skill、commandのtest、reference pageを一緒に更新します。"
 

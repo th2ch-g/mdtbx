@@ -5,7 +5,7 @@ Requirements
 ------------
 
 ``mdtbx`` supports Linux x86-64, macOS on Apple silicon, and macOS on Intel.
-Python is fixed to version 3.10 in the project environment. Pixi installs most
+Pixi selects a compatible Python version for each platform. Pixi installs most
 Python packages and simulation tools from the lock file.
 
 Some commands require software that is not supplied by the default
@@ -39,6 +39,12 @@ Run commands through Pixi:
    $ pixi run mdtbx --help
    $ pixi run mdtbx --version
    $ pixi run mdtbx build_solution --help
+
+Pixi runs gmx_MMPBSA in the separate ``mmpbsa`` environment to support its
+Python and NumPy requirements. Use ``pixi run gmx_MMPBSA --version`` or
+``mdtbx cmd gmx_MMPBSA --version`` from a checkout. To run its Python API,
+use ``pixi run -e mmpbsa python``. For MPI, select that environment
+explicitly with ``pixi run -e mmpbsa mpirun -np N gmx_MMPBSA ...``.
 
 Set ``PIXI_FROZEN=false`` only when intentionally updating the environment.
 Normal reproducible installation should use the committed ``pixi.lock``.

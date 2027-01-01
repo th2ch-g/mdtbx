@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68,<81"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,7 @@ name = "mdtbx"
 version = "0.1.0"
 description = "ToolBox for MD simulation"
 readme = "README.md"
-requires-python = "==3.10"
-# requires-python = ">=3.10"
+requires-python = ">=3.10"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -25,12 +24,19 @@ include = ["mdtbx*"]
 [project.scripts]
 mdtbx = "mdtbx.__main__:main"
 
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pixi.workspace]
 channels = ["conda-forge", "bioconda"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]
 
 [tool.pixi.target.linux-64.dependencies]
-cuda-version = "12.*"
+cuda-version = "*"
+
+[tool.pixi.target.osx-64.dependencies]
+# PyDSSP needs the last PyTorch wheels for Intel macOS.
+python = "3.12.*"
 
 [tool.marimo.package_management]
 manager = "pixi"
@@ -44,12 +50,14 @@ format_on_save = true
 rules = "- prefer polars over pandas\n- make charts using altair"
 
 [tool.pixi.dependencies]
-pymol-open-source = "==3.1.0"
+pymol-open-source = "*"
 pytest = ">=8"
-mdtraj = "==1.9.9"            # https://github.com/ParmEd/ParmEd/pull/1387
-# mdtraj = "==1.11.0"
-deeptime = "==0.4.4"
-ambertools = "*"
+mdtraj = "*"
+deeptime = "*"
+ambertools = ">=26"
+reduce = "*"
+netcdf4 = "*"
+wheel = "*"
 gromacs = "*"
 openbabel = "*"
 seqkit = "*"
@@ -76,17 +84,14 @@ polars = { version = "*", extras = ["all"] }
 pandas = "*"
 jupyterlab = "*"
 jupytext = "*"
-marimo = { version = "*", extras = [
-    "recommended",
-] } # available if python >= 3.12?
+marimo = { version = "*", extras = ["recommended"] }
 seaborn = "*"
 scipy = "*"
 optuna = "*"
 scikit-learn = "*"
 ruff = "*"
-setuptools = "<81" # for mdtraj 1.9.9
+setuptools = "*"
 pymbar = { version = "*", extras = ["jax"] }
-gmx_MMPBSA = "*"
 pydssp = "*"
 meeko = "*"
 pdb2pqr = "*"
@@ -98,13 +103,10 @@ geometric = "*"
 rich = "*"
 
 [tool.pixi.feature.docs.pypi-dependencies]
-sphinx = ">=8.1,<8.2"
-furo = ">=2025.12.19,<2026"
-sphinx-intl = ">=2.3,<3"
-sphinxcontrib-autoprogram = ">=0.1.9,<0.2"
-
-[tool.pixi.feature.docs.dependencies]
-setuptools = "<81"
+sphinx = "*"
+furo = "*"
+sphinx-intl = "*"
+sphinxcontrib-autoprogram = "*"
 
 [tool.pixi.feature.docs.tasks]
 docs-gettext = "sphinx-build -W --keep-going -b gettext docs docs/_build/gettext"
@@ -118,11 +120,31 @@ docs-ja = { cmd = "sphinx-build -W --keep-going -b html -D language=ja docs docs
 docs-linkcheck = "sphinx-build -W --keep-going -b linkcheck docs docs/_build/linkcheck"
 docs = { depends-on = ["docs-ja"] }
 
+# gmx_MMPBSA 1.7 requires Python <3.13, NumPy <2 and pandas <3.
+[tool.pixi.feature.mmpbsa.dependencies]
+python = "3.12.*"
+numpy = "<2"
+pandas = "<3"
+mpi4py = "*"
+pyqt = "*"
+ambertools = ">=26"
+gromacs = "*"
+
+[tool.pixi.feature.mmpbsa.pypi-dependencies]
+gmx_MMPBSA = ">=1.7.1"
+
+[tool.pixi.feature.mmpbsa.tasks]
+gmx_MMPBSA = 'cd "$INIT_CWD" && gmx_MMPBSA'
+gmx_MMPBSA_ana = 'cd "$INIT_CWD" && gmx_MMPBSA_ana'
+gmx_MMPBSA_test = 'cd "$INIT_CWD" && gmx_MMPBSA_test'
+amber_MMPBSA = 'cd "$INIT_CWD" && amber_MMPBSA'
+
 [tool.pixi.environments]
 docs = ["docs"]
+mmpbsa = { features = ["mmpbsa"], no-default-feature = true }
 
 [tool.pixi.tasks]
-update = "git pull && pixi install"
+update = "git pull && pixi install --all"
 docker_build = "docker build -t mdtbx ."
 jupyter_remote = "jupyter lab --no-browser --port=8889"                                                                                                                                                   # ssh -N -L localhost:8888:localhost:8889 HOST1 && open http://localhost:8888
 ruff-format = "ruff format --force-exclude"

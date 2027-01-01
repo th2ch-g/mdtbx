@@ -1,4 +1,4 @@
-"""PyMOL commands; importing this package registers them all."""
+"""Register the enabled PyMOL commands on import."""
 
 import importlib
 
@@ -21,7 +21,8 @@ from .selector import (
     select_water,
 )
 from .settings import default_settings, laboo_settings, my_settings
-from .style_sources import install as _install_style_sources
+
+# from .style_sources import install as _install_style_sources
 from .visualizer import color_baker, color_plddt, load_as, ray_png
 
 _FUNCTIONS = (
@@ -59,12 +60,11 @@ _FUNCTIONS = (
 COMMANDS = {function.__name__: function for function in _FUNCTIONS}
 COMMANDS |= {"claude": claude_cmd, "codex": codex_cmd}
 
-# Renderer packages are optional: one missing must not disable the others.
 _STYLES = {
-    "cuemol_style": ("cuemol_style",),
-    "molstar_style": ("molstar_style",),
-    "chimerax_style": ("chimerax_style",),
-    "blender_style": ("blender_style", "blender_load_oxdna"),
+    # "cuemol_style": ("cuemol_style",),
+    # "molstar_style": ("molstar_style",),
+    # "chimerax_style": ("chimerax_style",),
+    # "blender_style": ("blender_style", "blender_load_oxdna"),
 }
 
 
@@ -86,7 +86,7 @@ def _load_styles():
 for _name, _function in COMMANDS.items():
     cmd.extend(_name, _function)
 _style_names = _load_styles()
-_install_style_sources()
+# _install_style_sources()
 my_settings()
 
 __all__ = [function.__name__ for function in _FUNCTIONS]

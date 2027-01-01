@@ -5,18 +5,19 @@ description = "Plugings for PyMOL"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "molstar-style-in-pymol @ git+https://github.com/th2ch-g/molstar_style_in_pymol.git",
-    "cuemol-style-in-pymol @ git+https://github.com/th2ch-g/cuemol_style_in_pymol.git",
-    "chimerax-style-in-pymol @ git+https://github.com/th2ch-g/chimerax_style_in_pymol.git",
-    "blender-style-in-pymol @ git+https://github.com/th2ch-g/blender_style_in_pymol.git",
+    "numpy",
+    # "molstar-style-in-pymol @ git+https://github.com/th2ch-g/molstar_style_in_pymol.git",
+    # "cuemol-style-in-pymol @ git+https://github.com/th2ch-g/cuemol_style_in_pymol.git",
+    # "chimerax-style-in-pymol @ git+https://github.com/th2ch-g/chimerax_style_in_pymol.git",
+    # "blender-style-in-pymol @ git+https://github.com/th2ch-g/blender_style_in_pymol.git",
 ]
 
-[tool.pixi.project]
+[tool.pixi.workspace]
 channels = ["conda-forge", "bioconda"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]
 
 [tool.pixi.dependencies]
-pymol-open-source = "==3.1.0"
+pymol-open-source = "*"
 
 [tool.pixi.pypi-dependencies]
 pymol_plugins = { path = ".", editable = true }

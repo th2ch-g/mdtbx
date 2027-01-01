@@ -22,20 +22,24 @@ def _run(code):
     return result.stdout.strip().splitlines()
 
 
-def test_package_works_without_any_renderer():
+def test_package_registers_only_core_commands():
     lines = _run("""
 class Block:
     def find_spec(self, name, path=None, target=None):
         if name.endswith("_style_in_pymol"):
-            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+            raise AssertionError(f"Unexpected renderer import: {name}")
 sys.meta_path.insert(0, Block())
 import pymol_plugins
 names = ["select_protein", "claude", "morph", "show_pca_mode_from_npz"]
+styles = {"cuemol_style", "molstar_style", "chimerax_style", "blender_style", "blender_load_oxdna"}
+assert not styles.intersection(cmd.keyword)
+assert not styles.intersection(pymol_plugins.__all__)
+assert not styles.intersection(vars(pymol_plugins))
+assert not any(name.endswith("_style_in_pymol") for name in sys.modules)
+assert "pymol_plugins.style_sources" not in sys.modules
 print(json.dumps([name in cmd.keyword for name in names]))
-print(json.dumps("cuemol_style" in cmd.keyword))
 """)
-    assert json.loads(lines[-2]) == [True] * 4
-    assert json.loads(lines[-1]) is False
+    assert json.loads(lines[-1]) == [True] * 4
 
 
 def test_find_ssbond_uses_tleap_residue_numbers():

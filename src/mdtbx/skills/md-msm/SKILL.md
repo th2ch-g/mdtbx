@@ -29,7 +29,9 @@ from deeptime.markov.msm import BayesianMSM, MaximumLikelihoodMSM
 
 def assign(features, n_states, seed):
     """Cluster all trajectories together, label each one separately."""
-    model = KMeans(n_states, fixed_seed=seed, max_iter=500).fit(np.concatenate(features))
+    model = KMeans(n_states, fixed_seed=seed, max_iter=500).fit(
+        np.concatenate(features)
+    )
     model = model.fetch_model()
     return [model.transform(item) for item in features], model.cluster_centers
 

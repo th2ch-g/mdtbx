@@ -44,10 +44,10 @@ def _filter_reader(reader, *, method=False):
 
 
 _READERS = (
-    ("blender_style_in_pymol.controller", "Manager", "_source"),
-    ("chimerax_style_in_pymol.controller", None, "source_selection"),
-    ("cuemol_style_in_pymol.source", None, "read"),
-    ("molstar_style_in_pymol.source", None, "read"),
+    # ("blender_style_in_pymol.controller", "Manager", "_source"),
+    # ("chimerax_style_in_pymol.controller", None, "source_selection"),
+    # ("cuemol_style_in_pymol.source", None, "read"),
+    # ("molstar_style_in_pymol.source", None, "read"),
 )
 
 

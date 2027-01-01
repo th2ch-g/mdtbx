@@ -42,10 +42,6 @@ result with the approved conditions:
    workflows/trajectory_analysis
    workflows/free_energy
    pymol_ai
-   pymol_cuemol
-   pymol_molstar
-   pymol_chimerax
-   pymol_blender
    troubleshooting
    reference/index
    development

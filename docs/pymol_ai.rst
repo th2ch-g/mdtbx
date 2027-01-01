@@ -39,7 +39,7 @@ Safety boundary
 
 Generated code is still auto-applied, but only commands on an explicit list
 run: display, selection, measurement, simple editing, and the plugin's own
-styles and selectors. PyMOL's command parser, which falls back to Python, is
+selectors. PyMOL's command parser, which falls back to Python, is
 not used. Generated Python is limited to plain control flow and ``cmd.*``
 calls. Expressions for ``alter``, ``iterate``, and ``label`` may only do
 arithmetic and assignments on atom properties. Session files cannot be loaded,

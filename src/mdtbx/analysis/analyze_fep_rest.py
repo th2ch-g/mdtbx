@@ -258,7 +258,10 @@ def _bar_pair(forward, reverse):
             raise ValueError(
                 f"BAR ({delta_f:.10g} kT) and MBAR ({mbar_f:.10g} kT) disagree"
             )
-        overlap = float(model.compute_overlap()["scalar"])
+        scalar = model.compute_overlap()["scalar"]
+        if np.imag(scalar) != 0:
+            raise ValueError(f"Non-real overlap estimate ({scalar})")
+        overlap = float(np.real(scalar))
     except (
         AssertionError,
         ArithmeticError,

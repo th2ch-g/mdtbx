@@ -29,8 +29,7 @@ ALLOWED_COMMANDS = frozenset(
     util.ss viewport zoom delete dss flag alter alter_state iterate iterate_state
     addace addnme cgo_arrow color_baker color_plddt comangle comdihedral comdist
     find_ssbond ls_res rename_atomname_renumber select_ion select_lipid select_nonh
-    select_protein select_water super_all cuemol_style molstar_style chimerax_style
-    blender_style
+    select_protein select_water super_all
     """.split()
 )
 SPECTRUM_PROPERTIES = {"b", "count", "pc", "q", "rainbow", "resi", "ss", "vdw"}

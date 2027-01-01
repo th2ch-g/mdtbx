@@ -264,7 +264,7 @@ def test_overlap_matches_pymbar_for_unequal_sample_counts():
     assert overlap == pytest.approx(bar_overlap(forward, reverse))
 
 
-@pytest.mark.parametrize("overlap", [0.0, float("nan")])
+@pytest.mark.parametrize("overlap", [0.0, float("nan"), 0.5 + 0.01j])
 def test_invalid_overlap_cannot_produce_a_result(monkeypatch, overlap):
     import numpy as np
     import pymbar
@@ -272,7 +272,7 @@ def test_invalid_overlap_cannot_produce_a_result(monkeypatch, overlap):
     monkeypatch.setattr(
         pymbar.MBAR, "compute_overlap", lambda self: {"scalar": overlap}
     )
-    with pytest.raises(ValueError, match="Invalid overlap"):
+    with pytest.raises(ValueError, match="overlap estimate"):
         analyze_fep_rest._bar_pair(np.array([0.0, 1.0]), np.array([1.0, 0.0]))
 
 

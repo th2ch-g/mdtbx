@@ -81,7 +81,7 @@ should not require an actual production simulation.
 Compatibility
 -------------
 
-The project currently fixes Python to version 3.10 and supports Linux x86-64,
+The project supports Python 3.10 or later on Linux x86-64,
 macOS Apple silicon, and macOS Intel. Preserve command-line compatibility when
 changing option names or defaults. Update the skills, command tests, and
 reference pages together when behavior changes.

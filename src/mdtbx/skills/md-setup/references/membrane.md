@@ -12,9 +12,12 @@ mdtbx cmd packmol-memgen --pdb system.pdb --preoriented \
 
 - `mdtbx cmd` runs the installed Packmol-Memgen unchanged. Check its log
   for packing and postprocessing failures even when the command exits zero.
-  Inspect sterol clashes and lipid penetration through rings. Version
-  2025.1.29 can report `Lipid piercing finder failed` under Python 3.
-  If detection or removal fails, stop and report the warning.
+  Inspect sterol clashes and lipid penetration through rings. Stop on
+  `Lipid piercing finder failed` or `Lipid piercing removal failed`.
+  Compare the packed sterol names with those checked by the installed
+  version. In 2026.3.25, a CHL1 request can produce CHL residues that
+  the ring check misses. If names differ, report the check as unverified
+  and inspect the structure independently before proceeding.
   For systems above 99,999 atoms, verify PDB serials and column alignment.
 - Drop `--preoriented` only to let MEMEMBED orient the protein, then inspect it.
 - Ligand: add `--gaff2 --ligand_param LIG.frcmod:LIG.lib`. Extra bonds or a

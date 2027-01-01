@@ -54,7 +54,7 @@ pixi run ruff-lint         # Lint only
 pre-commit run --all-files # Run all pre-commit hooks
 
 # Update
-pixi run update            # Run git pull and pixi install
+pixi run update            # Run git pull and pixi install --all
 
 # Configure PyMOL
 pixi run pymolrc           # Generate ~/.pymolrc
@@ -131,10 +131,10 @@ Import shared helpers and parsers through `..utils`:
 ```python
 from ..utils.atom_selection_parser import AtomSelector
 from ..utils.parse_top import GromacsTopologyParser
-from ..utils.proc import run_cmd                 # Run subprocesses and log success
-from ..utils.tleap import run_tleap              # Write tleap.in, run tleap, and clean up
-from ..utils.gmx import gmx_index_args, to_gmx_index, gmx_tempfile
-from ..utils.pymol_session import pymol_session  # Reinitialize PyMOL and load a structure
+from ..utils.proc import run_cmd
+from ..utils.tleap import run_tleap
+from ..utils.gmx import gmx_index_args, gmx_tempfile
+from ..utils.pymol_session import pymol_session
 from ..utils.common_args import add_topology_arg, add_trajectory_arg, add_output_arg
 ```
 
@@ -174,6 +174,6 @@ mdtbx opt_perf --mdrun-command "$TOOLS/gromacs/2025.1/gromacs-2025.1/bin/gmx mdr
 ## Environment management
 
 - Package management: `pixi` with both conda and pip dependencies
-- Python version: fixed at 3.10
+- Python version: resolved by Pixi per environment and platform
 - Reproducibility: maintained through `pixi.lock`
 - Container support: build with `Dockerfile`
