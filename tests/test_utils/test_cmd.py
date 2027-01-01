@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from argparse import Namespace
@@ -110,19 +111,23 @@ def test_cmd_run_exits_with_subprocess_return_code(monkeypatch):
     assert exc_info.value.code == 7
 
 
-def test_cmd_packmol_memgen_adds_python_compatibility_path(monkeypatch):
-    captured = {}
+@pytest.mark.parametrize("pythonpath", [None, "user-modules"])
+def test_packmol_memgen_inherits_python_environment(monkeypatch, pythonpath):
+    if pythonpath is None:
+        monkeypatch.delenv("PYTHONPATH", raising=False)
+    else:
+        monkeypatch.setenv("PYTHONPATH", pythonpath)
+    calls = []
 
-    def fake_run(command, check, **kwargs):
-        captured["env"] = kwargs["env"]
+    def capture(argv, **options):
+        assert "env" not in options
+        assert os.environ.get("PYTHONPATH") == pythonpath
+        calls.append(argv[4:])
 
-    monkeypatch.setattr(cmd.subprocess, "run", fake_run)
-
-    cmd.run(Namespace(command=["packmol-memgen", "--help"]))
-
-    compatibility_path = captured["env"]["PYTHONPATH"].split(":", maxsplit=1)[0]
-    assert Path(compatibility_path).name == "packmol_memgen"
-    assert (Path(compatibility_path) / "sitecustomize.py").is_file()
+    monkeypatch.setattr(cmd, "run_cmd", capture)
+    args = ["packmol-memgen", "--packmol", "chosen-packmol", "--help"]
+    cmd.run(Namespace(command=args))
+    assert calls == [args]
 
 
 def test_cmd_packmol_memgen_prefers_amber_packmol(monkeypatch, tmp_path):

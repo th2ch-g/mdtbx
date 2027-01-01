@@ -38,17 +38,8 @@ def run(args):
 
     package = Path(__file__).resolve().parents[1]
     command = list(args.command)
-    run_options = {}
     if command[0] == "packmol-memgen":
-        compat_dir = Path(__file__).resolve().parents[1] / "_compat" / "packmol_memgen"
-        env = os.environ.copy()
-        current_pythonpath = env.get("PYTHONPATH")
-        pythonpath_parts = [str(compat_dir)]
-        if current_pythonpath:
-            pythonpath_parts.append(current_pythonpath)
-        env["PYTHONPATH"] = os.pathsep.join(pythonpath_parts)
-        run_options["env"] = env
-        amberhome = env.get("AMBERHOME")
+        amberhome = os.environ.get("AMBERHOME")
         amber_packmol = Path(amberhome, "bin", "packmol") if amberhome else None
         if (
             "--packmol" not in command
@@ -72,7 +63,7 @@ def run(args):
         with record_analysis(
             getattr(args, "record_analysis", None), args.command
         ) as options:
-            run_cmd(command, **run_options, **options)
+            run_cmd(command, **options)
         LOGGER.info("Command finished successfully.")
     except subprocess.CalledProcessError as error:
         LOGGER.error(f"Command failed with exit code {error.returncode}.")
