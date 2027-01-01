@@ -146,7 +146,7 @@ def uses_lj_pme(mdp_text):
     return False
 
 
-def require_correct_lj_pme(gmx, mdp_texts):
+def require_correct_lj_pme(gmx, mdp_texts, *, lj_pme=None):
     """Refuse GROMACS releases that fail with LJ-PME and free energy.
 
     Decoupling ethanol in water changes the energy of one frame by 28.8 kJ/mol,
@@ -155,7 +155,9 @@ def require_correct_lj_pme(gmx, mdp_texts):
     (75.8) although its notes list a fix (issue 5716). 2022.5 gives the right
     energy but crashes at intermediate states.
     """
-    if not any(uses_lj_pme(text) for text in mdp_texts):
+    if lj_pme is None:
+        lj_pme = any(uses_lj_pme(text) for text in mdp_texts)
+    if not lj_pme:
         return
     output = run_cmd([gmx, "--version"], stdout=subprocess.PIPE, text=True).stdout
     match = re.search(r"GROMACS version:\s*((\d+)\S*)", output)

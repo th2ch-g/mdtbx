@@ -198,7 +198,11 @@ def run(args):
             raise FileNotFoundError(f"TPR for window {index} not found: {tpr}")
 
     mdps = [directory / f"{deffnm}.mdp" for _index, directory in selected]
-    require_correct_lj_pme(gmx, [path.read_text() for path in mdps if path.is_file()])
+    require_correct_lj_pme(
+        gmx,
+        [path.read_text() for path in mdps if path.is_file()],
+        lj_pme=manifest.get("lj_pme"),
+    )
 
     if args.replex < 0:
         raise ValueError("--replex must be non-negative")

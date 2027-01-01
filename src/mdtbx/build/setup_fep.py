@@ -10,6 +10,7 @@ from ..utils.fep import (
     format_lambdas,
     render_fep_mdp,
     require_correct_lj_pme,
+    uses_lj_pme,
     round_schedule,
     soft_core_mdp_settings,
 )
@@ -347,6 +348,7 @@ def run(args):
         "index": str(index) if index else None,
         "deffnm": args.deffnm,
         "gmx_executable": args.gmx,
+        "lj_pme": uses_lj_pme(base_mdp),
         "prepared": not args.no_grompp,
         "lambda_components": schedule,
         "schedule_source": str(schedule_source) if schedule_source else None,

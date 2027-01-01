@@ -8,7 +8,7 @@ import numpy as np
 from ..config import GAS_CONSTANT_KJ
 from ..logger import generate_logger
 from ..utils.convergence import convergence_ranges
-from ..utils.fep import KJ_TO_KCAL, load_fep_manifest
+from ..utils.fep import KJ_TO_KCAL, load_fep_manifest, require_correct_lj_pme
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -317,6 +317,8 @@ def run(args):
     args.gmx = args.gmx or manifest.get("gmx_executable", "gmx_mpi")
     deffnm = manifest["deffnm"]
     windows = manifest["windows"]
+    # The reruns below evaluate energies, so the same releases are excluded.
+    require_correct_lj_pme(args.gmx, [], lj_pme=manifest.get("lj_pme"))
     trajectories = [
         (base / window["directory"] / f"{deffnm}.trr").resolve() for window in windows
     ]
