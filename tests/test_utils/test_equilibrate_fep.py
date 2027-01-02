@@ -20,6 +20,14 @@ def test_run_executes_stages_in_order(tmp_path, monkeypatch):
         if command[1] == "mdrun":
             Path(cwd, "stage.gro").write_text("Test\n0\n1 1 1\n")
             Path(cwd, "stage.cpt").write_text("checkpoint")
+            info = (
+                "steep\n   emtol = 1000\n\nMaximum force = 40\nPotential Energy = -50"
+                if "00_mini" in str(cwd)
+                else "md\n\n Step Time\n 10 0.02"
+            )
+            Path(cwd, "stage.log").write_text(
+                f"Input Parameters:\n   nsteps = 10\n   integrator = {info}\nFinished mdrun\n"
+            )
 
     monkeypatch.setattr(equilibrate_fep, "run_cmd", fake_run)
     outdir = tmp_path / "equal"
@@ -35,6 +43,7 @@ def test_run_executes_stages_in_order(tmp_path, monkeypatch):
             lambda_state=0,
             temperature=300.0,
             gmx="gmx_mpi",
+            ntmpi=None,
             ntomp=1,
             maxwarn=0,
             gpu_offload=True,

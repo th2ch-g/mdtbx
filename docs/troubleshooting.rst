@@ -51,9 +51,9 @@ Pass the intended binary explicitly with ``--gmx`` (``run_fep``, ``run_abfe``,
 Unexpected atom selections
 --------------------------
 
-Use ``show_mdtraj`` to inspect topology fields and atom indices. Verify whether
-the command expects zero-based MDTraj selections, one-based GROMACS indices,
-or another explicitly documented format.
+Commands that take ``-s`` for a topology use the mdtbx selection language, others
+use MDTraj selections or one-based GROMACS numbers; the help text says which.
+Count the selected atoms and look at their names before relying on them.
 
 Generated files overwrite prior work
 ------------------------------------
@@ -65,6 +65,6 @@ archived calculation directories.
 Get more diagnostic output
 --------------------------
 
-Re-run the command with the same inputs and capture both standard output and
+Re-run the command with ``mdtbx --debug`` and the same inputs, and capture both standard output and
 standard error. Record the command, ``mdtbx --version``, platform, and external
 tool versions when reporting a problem.

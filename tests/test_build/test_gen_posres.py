@@ -10,6 +10,26 @@ import types
 
 
 class TestGenPosresRun:
+    def test_modified_backbone_requires_explicit_selection(self, tmp_path):
+        import pytest
+        from mdtbx.build.gen_posres import run
+
+        top = tmp_path / "system.top"
+        text = "[ moleculetype ]\nP 3\n[ atoms ]\n" + "".join(
+            f"{4 * r + i} CT {r + 1} {res} {name} 1 0 12\n"
+            for r, res in enumerate(("ALA", "XXX", "GLY"))
+            for i, name in enumerate(("N", "CA", "C", "O"), 1)
+        )
+        top.write_text(text)
+        args = self._make_args(top, tmp_path / "posres", "protein and backbone")
+        with pytest.raises(ValueError, match="XXX"):
+            run(args)
+        assert top.read_text() == text and not (tmp_path / "posres_P.itp").exists()
+        args.selection = "(protein and backbone) or (resname XXX and name N CA C O)"
+        assert run(args)["restrained_atoms_per_moleculetype"] == {"P": 12}
+        args.selection = "protein and backbone and not resname XXX"
+        assert run(args)["restrained_atoms_per_moleculetype"] == {"P": 8}
+
     def _make_args(self, top_path, output_prefix, selection="name CA"):
         return types.SimpleNamespace(
             topology=str(top_path),
@@ -126,3 +146,43 @@ class TestGenPosresRun:
         include_index = updated.index('#include "posres_Protein.itp"')
         assert updated.index("  8   9   1") < include_index
         assert include_index < updated.index("[ moleculetype ]", include_index)
+
+    def test_empty_selection_fails_without_touching_the_topology(
+        self, sample_top_path, tmp_path
+    ):
+        import pytest
+
+        from mdtbx.build.gen_posres import run
+
+        top_copy = tmp_path / "test.top"
+        shutil.copy(str(sample_top_path), str(top_copy))
+        before = top_copy.read_text()
+
+        with pytest.raises(ValueError, match="No atoms selected"):
+            run(self._make_args(top_copy, tmp_path / "posres", "resname ZZZ"))
+
+        assert top_copy.read_text() == before
+
+
+def test_restraints_stay_with_their_molecule_before_a_water_include(tmp_path):
+    from mdtbx.build.gen_posres import run
+
+    topology = tmp_path / "topol.top"
+    topology.write_text(
+        '#include "ff.itp"\n[ moleculetype ]\nPRO 3\n[ atoms ]\n'
+        "1 CT 1 ALA CA 1 0.0 12.0\n"
+        '#ifdef POSRES\n#include "posre.itp"\n#endif\n'
+        '#include "ff/tip3p.itp"\n[ system ]\nt\n[ molecules ]\nPRO 1\nSOL 9\n'
+    )
+
+    result = run(
+        types.SimpleNamespace(
+            topology=str(topology),
+            selection="protein",
+            output_prefix=str(tmp_path / "bb"),
+        )
+    )
+
+    text = topology.read_text()
+    assert text.index("#endif") < text.index("bb_PRO.itp") < text.index("tip3p.itp")
+    assert result["unselectable_moleculetypes"] == ["SOL"]

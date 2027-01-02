@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 
 from ..logger import generate_logger
+from .esp import antechamber_format
+from ..utils.amber import normalize_mol2_charges
 from ..utils.proc import run_cmd
 from ..utils.tleap import run_tleap
 
@@ -60,22 +62,20 @@ def run(args):
     frcmod = outdir / f"{args.resname}.frcmod"
     library = outdir / f"{args.resname}.lib"
     pdb = outdir / f"{args.resname}.pdb"
-    filetype = structure.suffix[1:]
-    # antechamber uses "mdl" as the format flag for MDL .mol files
-    if filetype == "mol":
-        filetype = "mdl"
     cmd = [
         "antechamber",
         "-i",
         str(structure),
         "-fi",
-        filetype,
+        antechamber_format(structure),
         "-o",
         str(mol2),
         "-fo",
         "mol2",
         "-c",
         "bcc",
+        "-at",
+        "gaff2",
         "-s",
         "2",
         "-nc",
@@ -88,6 +88,7 @@ def run(args):
         "y",
     ]
     run_cmd(cmd, log=f"{mol2} generated", cwd=outdir)
+    residual = normalize_mol2_charges(mol2, args.charge)
 
     cmd = [
         "parmchk2",
@@ -131,6 +132,7 @@ quit
         "structure": str(structure),
         "resname": args.resname,
         "charge": args.charge,
+        "charge_residual_spread_e": residual,
         "multiplicity": args.multiplicity,
         "mol2": str(mol2),
         "frcmod": str(frcmod),
@@ -141,3 +143,4 @@ quit
         json.dumps(manifest, indent=2) + "\n"
     )
     LOGGER.info(f"{library} and {pdb} generated")
+    return manifest

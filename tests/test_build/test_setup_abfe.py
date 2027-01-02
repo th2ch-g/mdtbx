@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from mdtbx.build import setup_abfe
 
 
@@ -28,13 +30,19 @@ def _args(tmp_path):
     topology = tmp_path / "system.top"
     structure = tmp_path / "system.pdb"
     mdp.write_text(
-        "integrator = md\n"
+        "integrator = md\nref_t = 310\n"
         "nsteps = 10\n"
         "vdwtype = Cut-off\n"
         "pull = yes\n"
         "pull-coord7-k = 1\n"
     )
-    topology.write_text("topology\n")
+    topology.write_text(
+        "[ moleculetype ]\nREC 3\n[ atoms ]\n"
+        + "".join(f"{i} C {i} REC C{i} {i} 0 12\n" for i in (1, 2, 3))
+        + "[ moleculetype ]\nLIG 3\n[ atoms ]\n"
+        + "".join(f"{i} C 1 LIG C{i + 3} {i} 0 12\n" for i in (1, 2, 3))
+        + "[ system ]\ntest\n[ molecules ]\nREC 1\nLIG 1\n"
+    )
     _anchor_pdb(structure)
     return SimpleNamespace(
         mdp=str(mdp),
@@ -54,6 +62,7 @@ def _args(tmp_path):
         angle_spring=41.84,
         dihedral_spring=41.84,
         temperature=300.0,
+        dispersion="lj-pme",
         lj_pme_comb_rule="Lorentz-Berthelot",
         charge_windows=2,
         vdw_windows=2,
@@ -172,3 +181,41 @@ def test_run_accepts_per_leg_optimized_schedule(tmp_path, monkeypatch):
     manifest = json.loads((base / "abfe_manifest.json").read_text())
     assert len(leg_manifest["windows"]) == 3
     assert manifest["schedule_sources"]["solvent_charge"] == str(schedule.resolve())
+
+
+def test_run_rejects_anchors_on_the_wrong_molecule(tmp_path, monkeypatch):
+    args = _args(tmp_path)
+    args.moltype = "REC"
+
+    with pytest.raises(ValueError, match="first three anchors"):
+        setup_abfe.run(args)
+
+
+def test_run_rejects_several_ligand_copies(tmp_path):
+    args = _args(tmp_path)
+    topology = setup_abfe.Path(args.complex_topology)
+    topology.write_text(topology.read_text().replace("LIG 1\n", "LIG 2\n"))
+
+    with pytest.raises(ValueError, match="exactly one LIG molecule, found 2"):
+        setup_abfe.run(args)
+
+
+def test_dispersion_correction_replaces_lj_pme(tmp_path, monkeypatch):
+    def fake_run_cmd(command, **_kwargs):
+        output = command[command.index("-o") + 1]
+        setup_abfe.Path(output).write_text("[ System ]\n1 2 3 4 5 6\n")
+
+    monkeypatch.setattr(setup_abfe, "run_cmd", fake_run_cmd)
+    args = _args(tmp_path)
+    args.dispersion = "correction"
+    manifest = setup_abfe.run(args)
+    assert manifest["long_range_method"] == "DispCorr"
+    for name in ("complex_restrained", "complex_restraint_release", "solvent"):
+        mdp = (tmp_path / "abfe/inputs" / f"{name}.mdp").read_text()
+        settings = {
+            key.strip(): value.strip()
+            for key, _, value in (line.partition("=") for line in mdp.splitlines())
+        }
+        assert settings["vdwtype"] == "Cut-off"
+        assert settings["DispCorr"] == "EnerPres"
+        assert "lj-pme-comb-rule" not in settings

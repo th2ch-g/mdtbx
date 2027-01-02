@@ -273,3 +273,37 @@ def test_run_rejects_non_positive_numeric_option_before_creating_workdir(
 
     with pytest.raises(ValueError, match="--temperature"):
         place_solvent.run(args)
+
+
+def test_oxygen_grid_is_found_when_the_prefix_contains_the_site_name(tmp_path):
+    for name in ("x.o.kh.H1.0.dx", "x.o.kh.O.0.dx"):
+        (tmp_path / name).touch()
+
+    assert place_solvent._find_oxygen_dx(tmp_path, "x.o", "kh").name == "x.o.kh.O.0.dx"
+
+
+def test_sander_input_starts_with_a_title_line():
+    first, second = place_solvent.SANDER_RISM_INPUT_TEMPLATE.splitlines()[:2]
+
+    assert not first.lstrip().startswith("&")
+    assert second == "&cntrl"
+
+
+def test_model_can_be_located_from_rism1d(tmp_path, monkeypatch):
+    model = tmp_path / "dat/rism1d/mdl/cSPCE.mdl"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    monkeypatch.delenv("AMBERHOME", raising=False)
+    monkeypatch.setattr(
+        place_solvent.shutil, "which", lambda name: str(tmp_path / "bin" / name)
+    )
+    assert place_solvent._resolve_solvent_model_path("cSPCE") == model
+
+
+def test_sander_executable_is_resolved_before_changing_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    exe = tmp_path / "sander"
+    exe.touch(mode=0o700)
+    args = _run_args(tmp_path, use_sander=True, sander="./sander")
+    place_solvent._validate_args(args)
+    assert args.sander == str(exe)

@@ -78,14 +78,11 @@ Toolbox for MD simulation
 
 - Performance
 
-  - [x] Print mdrun performance (ns/day)
   - [x] Optimize mdrun performance with Optuna
 
 - Build system
-  - [x] Vacuum
   - [x] Solution
   - [x] Membrane
-  - [x] Protein Modeling
   - [x] Modified Residue
   - [x] Make index group
   - [x] Partial Charge
@@ -118,9 +115,8 @@ docker build -t mdtbx .
 pre-commit install
 ```
 
-The PyMOL plugin loader automatically registers `cuemol_style`,
-`molstar_style`, `chimerax_style`, and `blender_style`. See the
-[plugin guide](pymol-plugins/README.md) for commands and galleries.
+The [PyMOL plugin loader](pymol-plugins/README.md) registers the built-in
+commands. The four external style plugins are disabled.
 
 ## Update
 
@@ -140,62 +136,51 @@ docker run -it --rm mdtbx mdtbx ...
 docker run -it --rm mdtbx gmx ... # equal to docker run -it --rm mdtbx mdtbx cmd gmx ...
 ```
 
-### Agent guide
+### Working with a coding agent
 
-Run `mdtbx skill` (or `pixi run mdtbx skill` from a source checkout) to print
-the bundled English Markdown guide for agents. It covers preparation,
-simulation, analysis, and recovery, and directs workflows to the maintained
-scripts under `example/`.
+In a source checkout, `mdtbx cmd` uses the project's Pixi environment.
+With a standalone wheel it uses the installed interpreter for `python`
+and `python3`, and the current PATH for other programs. Supply the runtime
+dependencies separately in that environment.
 
-```bash
-pixi run mdtbx skill
-pixi run mdtbx skill > MDTBX_SKILL.md
-```
-
-### Enhanced workflows
+The skills are the entry point. They cover planning, preparation, simulation,
+analysis, verification, and citations, and tell the agent which `mdtbx`
+command, library, or template to use.
 
 ```bash
-# Build a solution with Packmol-randomized water coordinates.
-pixi run mdtbx build_solution -i protein.pdb -o solution \
-  --boxsize 100 100 100 --water-seed 42
-
-# Retry deterministic placements until a non-clashing orientation is found.
-pixi run mdtbx place -1 chain_a.pdb -2 chain_b.pdb -d 30 \
-  --max-attempts 20 --seed 42 -o placed.pdb
-
-# Match MOL2 atoms by atom index when atom names are duplicated.
-pixi run mdtbx mv_crds_mol2 -r reference.mol2 -c coordinates.mol2 \
-  --match-by index -o updated.mol2
-
-# Choose the final trajectory path and retain the pre-PBC concatenation.
-pixi run mdtbx trjcat -n 10 --prefix prd -o fitted.xtc \
-  --keep-concatenated
-
-# Generate and retain a reusable solvent susceptibility file.
-pixi run mdtbx place_solvent -p leap.parm7 -x leap.rst7 \
-  --solvent-model cSPCE --xvv-output cSPCE_300.xvv \
-  -o placed_water.pdb
-
-# Preserve independent-trajectory boundaries through tICA, clustering, and MSM.
-pixi run mdtbx tica -i replica1.npy replica2.npy \
-  --lagtime 10 --n-components 3 -o tica.npz
-pixi run mdtbx cluster -i tica.npz --n-clusters 100 \
-  --seed 42 -o clusters.npz
-pixi run mdtbx msm -i clusters.npz --lagtime 10 \
-  --count-mode effective -o msm.npz
-
-# Prepare, run, and analyze a standard GROMACS decoupling calculation.
-pixi run mdtbx setup_fep -f example/mdp/solution/prd.mdp \
-  -p gmx.top -c equilibrated.gro --moltype LIG -o fep
-pixi run mdtbx run_fep --path fep
-pixi run mdtbx analyze_fep --path fep -b 2000
-
-# Prepare and run PLUMED FEP/REST with the installer-provided gmx_mpi.
-pixi run mdtbx setup_fep_rest -f run.mdp -p hybrid.top \
-  -c equilibrated.gro --replicas 32 -o fep_rest
-pixi run mdtbx run_fep --path fep_rest --multidir --replex 1000
-pixi run mdtbx analyze_fep_rest --path fep_rest -b 2000
+pixi run mdtbx skill                # list the skills
+pixi run mdtbx skill md-setup       # print one
+pixi run mdtbx skill install        # link them for Claude Code and Codex
 ```
+
+| Skill         | Purpose                                                              |
+| ------------- | -------------------------------------------------------------------- |
+| `md-plan`     | Agree on conditions and analyses, recorded in `protocol.yaml`        |
+| `md-setup`    | Structures, parameters, solution and membrane systems, MDP templates |
+| `md-run`      | Minimization, equilibration, production, Slurm, restarts             |
+| `md-analyze`  | Trajectory processing, observables, convergence, figures             |
+| `md-fep`      | FEP, FEP/REST, RBFE, ABFE                                            |
+| `md-enhanced` | T-REMD, REST2, umbrella sampling, REUS, AWH, PaCS-MD                 |
+| `md-msm`      | tICA, clustering, Markov state models                                |
+| `md-check`    | Compare the request with the system that was really built or run     |
+| `md-cite`     | Papers to cite for the methods that were used                        |
+| `md-install`  | Build GROMACS, PLUMED, and other programs from `install_scripts/`    |
+
+Then ask for the work in plain words, for example "prepare protein.pdb in a
+POPC membrane at 310 K". The agent stops and asks whenever the result differs
+from the request.
+
+### Commands
+
+```bash
+pixi run mdtbx --help
+pixi run mdtbx --json build_solution -i protein.pdb -o solution   # result as JSON
+```
+
+The exit code is 0 for success, 2 for invalid input, 3 for a failed external
+program or incomplete simulation, and 1 for anything unexpected.
+Incomplete FEP runs return `"status": "incomplete"` with `--json`.
+Use `--debug` to see the traceback.
 
 ### PyMOL AI commands
 
@@ -211,9 +196,3 @@ PyMOL> ai_history
 PyMOL> ai_status
 PyMOL> ai_clear
 ```
-
-Start with the [`example/` catalog](example/README.md) for copy-ready solution,
-membrane, Slurm, and analysis scripts. See
-[`example/fep/README.md`](example/fep/README.md) for standard FEP and FEP/REST,
-[`example/abfe/README.md`](example/abfe/README.md) for ABFE, and
-[`example/msm/README.md`](example/msm/README.md) for kinetic analysis.

@@ -9,8 +9,6 @@ __pycache__/
 # Distribution / packaging
 .Python
 /build/
-!example/build/
-!example/build/mutate.sh
 develop-eggs/
 dist/
 downloads/
@@ -72,9 +70,6 @@ instance/
 
 # Sphinx documentation
 docs/_build/
-
-# Exported agent guide
-/MDTBX_SKILL.md
 
 # PyBuilder
 .pybuilder/

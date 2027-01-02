@@ -73,7 +73,7 @@ def run(args):
     section = None
     with open(args.coordinates) as f:
         for line in f:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             if line.startswith("@<TRIPOS>"):
                 section = line
                 continue
@@ -96,7 +96,7 @@ def run(args):
     reference_atom_keys = set()
     with open(args.reference) as f:
         for line in f:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             if line.startswith("@<TRIPOS>"):
                 section = line
                 new_lines.append(line)
@@ -122,6 +122,9 @@ def run(args):
             else:
                 new_lines.append(line)
 
+    if not reference_atom_keys:
+        raise ValueError(f"No ATOM records found in {args.reference}")
+
     extra_atom_keys = set(atomkey2crds) - reference_atom_keys
     if extra_atom_keys:
         extras = ", ".join(sorted(extra_atom_keys))
@@ -133,3 +136,4 @@ def run(args):
         f.write("\n".join(new_lines) + "\n")
 
     LOGGER.info(f"{args.output} updated")
+    return {"outputs": [str(args.output)], "atoms": len(reference_atom_keys)}

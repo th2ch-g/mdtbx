@@ -9,6 +9,7 @@ from mdtbx.utils.abfe import (
     boresch_standard_state_correction,
     calculate_anchor_geometry,
     calculate_trajectory_anchor_geometry,
+    cycle_fingerprint,
     load_abfe_manifest,
     select_trajectory_boresch_anchors,
     write_anchor_index,
@@ -85,7 +86,8 @@ def test_write_anchor_index_preserves_existing_groups(tmp_path):
     assert "[ ABFE_6 ]\n6" in text
 
 
-def test_load_abfe_manifest(tmp_path):
+@pytest.mark.parametrize("damage", [None, "swap", "spring", "geometry", "missing"])
+def test_load_abfe_manifest(tmp_path, damage):
     legs = {
         "solvent_charge": "solvent_charge",
         "solvent_vdw": "solvent_vdw",
@@ -93,10 +95,33 @@ def test_load_abfe_manifest(tmp_path):
         "complex_vdw": "complex_vdw",
         "complex_restraint": "complex_restraint",
     }
-    manifest = {"schema_version": 1, "legs": legs}
+    manifest = {
+        "schema_version": 1,
+        "legs": legs,
+        "springs": {"distance": 4184},
+        "geometry": {"distance_nm": 0.4},
+    }
+    for name in legs:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "fep_manifest.json").write_text(json.dumps({"run_id": name}))
+    manifest["cycle_sha256"] = cycle_fingerprint(tmp_path, manifest)
+    if damage == "swap":
+        left, right = tmp_path / "complex_charge", tmp_path / "solvent_charge"
+        tmp = left.rename(tmp_path / "hold")
+        right.rename(left)
+        tmp.rename(right)
+    elif damage == "spring":
+        manifest["springs"]["distance"] *= 10
+    elif damage == "geometry":
+        manifest["geometry"]["distance_nm"] += 0.05
+    elif damage == "missing":
+        del manifest["cycle_sha256"]
     (tmp_path / ABFE_MANIFEST).write_text(json.dumps(manifest))
-
-    assert load_abfe_manifest(tmp_path) == (tmp_path, manifest)
+    if damage:
+        with pytest.raises(ValueError, match="ABFE cycle"):
+            load_abfe_manifest(tmp_path)
+    else:
+        assert load_abfe_manifest(tmp_path) == (tmp_path, manifest)
 
 
 def test_trajectory_anchor_geometry_uses_all_strided_frames(tmp_path):
@@ -167,3 +192,47 @@ def test_trajectory_anchor_selection_returns_low_variance_candidate(tmp_path):
     assert frame_count == 2
     assert score == pytest.approx(0.0, abs=1e-5)
     assert deviations["distance_nm"] == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("angle_spring", "dihedral_spring", "expected"),
+    [(41840.0, 41840.0, None), (0.1, 0.1, 7.009)],
+)
+def test_standard_state_correction_is_valid_for_any_stiffness(
+    angle_spring, dihedral_spring, expected
+):
+    rt = 0.00831446261815324 * 300.0
+    if expected is None:
+        # Harmonic closed form, exact in the stiff limit.
+        expected = rt * math.log(
+            8.0
+            * math.pi**2
+            * 1.6605390671738466
+            / 0.4**2
+            * math.sqrt(4.184e6 * angle_spring**2 * dihedral_spring**3)
+            / (2.0 * math.pi * rt) ** 3
+        )
+        distance_spring = 4.184e6
+    else:
+        distance_spring = 4184.0
+
+    value = boresch_standard_state_correction(
+        {"distance_nm": 0.4, "angles_rad": [math.pi / 2] * 2},
+        temperature=300.0,
+        distance_spring=distance_spring,
+        angle_spring=angle_spring,
+        dihedral_spring=dihedral_spring,
+    )
+
+    assert value == pytest.approx(expected, abs=0.02)
+
+
+def test_collinear_receptor_anchors_are_rejected(tmp_path):
+    structure = _anchor_pdb(tmp_path / "anchors.pdb")
+    text = structure.read_text().replace(
+        "   0.000  10.000   0.000", " -10.000   0.000   0.000", 1
+    )
+    structure.write_text(text)
+
+    with pytest.raises(ValueError, match="collinear"):
+        calculate_anchor_geometry(structure, [1, 2, 3, 4, 5, 6])

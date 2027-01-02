@@ -1,10 +1,12 @@
 import argparse
+import math
 
 from pymol import cmd
 
 from ..config import SYSTEM_NAME
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
+from .pdb_caps import repair_caps
 
 LOGGER = generate_logger(__name__)
 
@@ -78,76 +80,89 @@ def add_subcmd(subparsers):
         "-op",
         "--output-pdb",
         type=str,
-        help="Output PDB file with CYS renamed to CYM for SS-bonded residues",
+        help="Output PDB file with CYS renamed to CYX for SS-bonded residues",
     )
 
     parser.set_defaults(func=run)
 
 
+def _select_bonds(pairs, atoms):
+    """Pair atoms from the shortest distance, using every residue atom once.
+
+    ``atoms`` maps a PyMOL index to its tleap residue, residue name, atom name,
+    and coordinates. Alternate locations of one atom count as the same atom.
+    """
+    candidates = []
+    for first, second in pairs:
+        a, b = sorted((first[1], second[1]))
+        if atoms[a]["residue"] == atoms[b]["residue"]:
+            continue
+        candidates.append((math.dist(atoms[a]["xyz"], atoms[b]["xyz"]), a, b))
+    used = set()
+    bonds = []
+    for _distance, a, b in sorted(candidates):
+        keys = {(atoms[index]["residue"], atoms[index]["name"]) for index in (a, b)}
+        if used & keys:
+            continue
+        used |= keys
+        bonds.append((a, b))
+    return sorted(bonds)
+
+
+def _is_cysteine_sulfur(atom):
+    return atom["resn"] in {"CYS", "CYX"} and atom["name"] == "SG"
+
+
 def run(args):
     with pymol_session(cmd, args.structure):
-        atom_records: list[tuple[int, str, str, str]] = []
+        records = []
         cmd.iterate_state(
             1,
             "target",
-            "atom_records.append((index, segi, chain, resi))",
-            space={"atom_records": atom_records},
+            "records.append((index, segi, chain, resi, resn, name, (x, y, z)))",
+            space={"records": records},
         )
-        tleap_residue_by_atom = _tleap_residue_numbers(atom_records)
+        residues = _tleap_residue_numbers([record[:4] for record in records])
+        atoms = {
+            index: {"residue": residues[index], "resn": resn, "name": name, "xyz": xyz}
+            for index, _segi, _chain, _resi, resn, name, xyz in records
+        }
         pairs = cmd.find_pairs(args.selection1, args.selection2, cutoff=args.cutoff)
-        bonds_set = set()
-        # Keep the bonded SG atom indices together with their resi so the CYM rename
-        # can target each residue uniquely (atom index), avoiding cross-chain CYS
-        # with the same residue number being renamed by accident.
-        bonds = []
-        for idx1, idx2 in pairs:
-            if idx1[1] in bonds_set or idx2[1] in bonds_set:
-                continue
-            bonds_set.add(idx1[1])
-            bonds_set.add(idx2[1])
-            bonds.append(
-                {
-                    "index1": idx1[1],
-                    "index2": idx2[1],
-                    "residue1": tleap_residue_by_atom[idx1[1]],
-                    "residue2": tleap_residue_by_atom[idx2[1]],
-                }
+        bonds = _select_bonds(pairs, atoms)
+        bonds_str = "\n".join(
+            "bond "
+            + " ".join(
+                f"{SYSTEM_NAME}.{atoms[index]['residue']}.{atoms[index]['name']}"
+                for index in bond
             )
-        bonds_str_lines = []
-        for bond in bonds:
-            bonds_str_lines.append(
-                f"bond {SYSTEM_NAME}.{bond['residue1']}.SG "
-                f"{SYSTEM_NAME}.{bond['residue2']}.SG"
-            )
-        bonds_str = "\n".join(bonds_str_lines)
+            for bond in bonds
+        )
 
         if args.output is not None:
             with open(args.output, "w") as f:
                 f.write(bonds_str)
             LOGGER.info(f"{args.output} generated")
+        elif bonds:
+            LOGGER.info(f"{len(bonds)} bonds found")
+            print(bonds_str)
         else:
-            if len(bonds) == 0:
-                LOGGER.info("No bond found")
-            else:
-                LOGGER.info(f"{len(bonds)} bonds found")
-                print(bonds_str)
+            LOGGER.info("No bond found")
 
+        disulfides = [
+            bond
+            for bond in bonds
+            if all(_is_cysteine_sulfur(atoms[index]) for index in bond)
+        ]
         if args.output_pdb is not None:
-            if len(bonds) == 0:
-                LOGGER.info("No SS-bond found; saving original structure to output PDB")
-                cmd.save(args.output_pdb, "target")
-            else:
-                # Rename only the residues that actually own a bonded SG atom.
-                # Target by the SG atom index (byres) so a CYS in another chain that
-                # happens to share the residue number is left untouched.
-                bonded_indices = set()
-                for bond in bonds:
-                    bonded_indices.add(bond["index1"])
-                    bonded_indices.add(bond["index2"])
-                for idx in sorted(bonded_indices):
-                    cmd.alter(
-                        f"target and resn CYS and byres (index {idx})", "resn='CYM'"
-                    )
-                    LOGGER.info(f"CYS SG (index {idx}) residue renamed to CYM")
-                cmd.save(args.output_pdb, "target")
-                LOGGER.info(f"{args.output_pdb} generated")
+            # Select by atom index because chains can share residue numbers.
+            for index in [index for bond in disulfides for index in bond]:
+                cmd.alter(f"byres (target and index {index})", "resn='CYX'")
+            cmd.remove("target and resn CYX and name HG+HG1")
+            cmd.save(args.output_pdb, "target")
+            repair_caps(args.output_pdb)
+            LOGGER.info(f"{args.output_pdb} generated")
+        return {
+            "outputs": [p for p in (args.output, args.output_pdb) if p is not None],
+            "bonds": [[atoms[a]["residue"], atoms[b]["residue"]] for a, b in bonds],
+            "disulfides": len(disulfides),
+        }

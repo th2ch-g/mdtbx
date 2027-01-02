@@ -23,7 +23,8 @@ COPY ./README.md .
 COPY ./pymol-plugins/ ./pymol-plugins/
 COPY ./src/ ./src/
 
-RUN setarch x86_64 pixi install --frozen
+RUN setarch x86_64 pixi install --frozen && \
+    setarch x86_64 pixi install --frozen -e mmpbsa
 
 ENV PYTHONPATH=/app/src
 

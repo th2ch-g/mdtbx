@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -27,12 +27,21 @@ jobs:
           pixi-version: v0.70.1
           frozen: true
           cache: true
+          cache-key: pixi-test-ubuntu-24.04-
 
       - name: Check formatting
         run: pixi run ruff format --check --force-exclude
 
       - name: Lint
         run: pixi run ruff check --force-exclude
+
+      - name: Set up CPU GROMACS for Slurm runner tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gromacs
+          gmx_bin="$(command -v gmx)"
+          "$gmx_bin" --version
+          echo "MDTBX_TEST_GROMACS=$gmx_bin" >> "$GITHUB_ENV"
 
       - name: Test
         run: pixi run test

@@ -3,6 +3,7 @@ import csv
 import json
 import math
 import os
+import shlex
 import string
 import subprocess
 from pathlib import Path
@@ -10,8 +11,8 @@ from pathlib import Path
 import optuna
 
 from ..logger import generate_logger
+from ..utils.gmx_log import parse_log_file
 from ..utils.proc import run_cmd
-from .print_perf import parse_log_file
 
 LOGGER = generate_logger(__name__)
 
@@ -262,6 +263,26 @@ def _validate_log_name(log_name: str) -> None:
         raise ValueError("--log-name must be a filename without directory components")
 
 
+def _visible_devices(n_gpu: int, current: str | None) -> str:
+    """Take devices from the ones already assigned, e.g. by a scheduler."""
+    if not current:
+        return ",".join(str(i) for i in range(n_gpu))
+    devices = [device.strip() for device in current.split(",") if device.strip()]
+    if n_gpu > len(devices):
+        raise ValueError(
+            f"{n_gpu} GPUs requested but CUDA_VISIBLE_DEVICES lists {len(devices)}"
+        )
+    return ",".join(devices[:n_gpu])
+
+
+def _link_run_inputs(source: Path, trial_dir: Path) -> None:
+    """Make relative TPR names valid inside the trial directory."""
+    for tpr in source.glob("*.tpr"):
+        link = trial_dir / tpr.name
+        if not link.exists() and not link.is_symlink():
+            link.symlink_to(tpr.resolve())
+
+
 def _gpu_id_list(n_gpu: int) -> list[int]:
     return list(range(n_gpu))
 
@@ -279,8 +300,8 @@ def _format_command(
 ) -> str:
     template = command_template or _build_command_template(args)
     return template.format(
-        trial_dir=trial_dir,
-        log_path=log_path,
+        trial_dir=shlex.quote(str(trial_dir)),
+        log_path=shlex.quote(str(log_path)),
         n_gpu=params["n_gpu"],
         n_core=params["n_core"],
         ntomp=params["ntomp"],
@@ -350,6 +371,9 @@ def run(args):
     workdir = Path(args.workdir).expanduser().resolve()
     workdir.mkdir(parents=True, exist_ok=True)
 
+    if args.gpu_env == "cuda_visible_devices":
+        _visible_devices(max(args.n_gpu), os.environ.get("CUDA_VISIBLE_DEVICES"))
+
     sampler = _make_sampler(args)
     study = optuna.create_study(direction="maximize", sampler=sampler)
 
@@ -363,6 +387,7 @@ def run(args):
 
         trial_dir = workdir / f"trial_{trial.number:04d}"
         trial_dir.mkdir(parents=True, exist_ok=True)
+        _link_run_inputs(Path.cwd(), trial_dir)
         log_path = trial_dir / args.log_name
         command = _format_command(
             args,
@@ -380,8 +405,8 @@ def run(args):
         env["MDTBX_NTMPI"] = str(params["ntmpi"])
         env["MDTBX_GPU_IDS"] = _gpu_ids(params["n_gpu"])
         if args.gpu_env == "cuda_visible_devices":
-            env["CUDA_VISIBLE_DEVICES"] = ",".join(
-                str(i) for i in _gpu_id_list(params["n_gpu"])
+            env["CUDA_VISIBLE_DEVICES"] = _visible_devices(
+                params["n_gpu"], os.environ.get("CUDA_VISIBLE_DEVICES")
             )
 
         trial.set_user_attr("command", command)
@@ -442,3 +467,8 @@ def run(args):
     LOGGER.info(f"Best params: {best_trial.params}")
     LOGGER.info(f"Saved best result to {output_path}")
     LOGGER.info(f"Saved trial history to {history_path}")
+    return {
+        "outputs": [str(output_path), str(history_path)],
+        "best_ns_per_day": best_trial.value,
+        "best_params": best_trial.params,
+    }

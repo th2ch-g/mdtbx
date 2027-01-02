@@ -18,6 +18,10 @@ exclude_patterns = [
     "_build",
     "Thumbs.db",
     ".DS_Store",
+    "pymol_cuemol.rst",
+    "pymol_molstar.rst",
+    "pymol_chimerax.rst",
+    "pymol_blender.rst",
 ]
 
 html_theme = "furo"

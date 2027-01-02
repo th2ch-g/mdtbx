@@ -1,8 +1,4 @@
-"""Shared tleap invocation used by the AMBER build subcommands.
-
-Replaces the duplicated "write tleap.in -> run tleap -> rm leap.log tleap.in"
-sequence in build_solution / build_vacuum / gen_loop_aa / gen_resp / gen_am1bcc.
-"""
+"""Shared tleap invocation used by the AMBER build subcommands."""
 
 import re
 import subprocess

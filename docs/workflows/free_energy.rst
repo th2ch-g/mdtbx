@@ -1,6 +1,9 @@
 Free-energy workflows
 =====================
 
+The ``md-fep`` skill is the full guide, including the checks and known traps:
+``mdtbx skill md-fep``. This page summarizes the commands.
+
 Standard FEP
 ------------
 
@@ -21,13 +24,23 @@ not the absolute final step number.
 .. code-block:: console
 
    $ pixi run mdtbx setup_fep \
-       -f example/mdp/solution/prd.mdp \
+       -f prd.mdp \
        -p gmx.top \
        -c equilibrated.gro \
        --moltype LIG \
        -o fep
    $ pixi run mdtbx run_fep --path fep
    $ pixi run mdtbx analyze_fep --path fep -b 2000
+
+Retain each window's GROMACS preprocessing log and ``*.run.json`` with
+the manifest, TPR, checkpoint, EDR, logs and samples. Analysis and
+continuation verify these records. Older runs without the required
+checksums need their original release or a fresh calculation.
+
+Use ``--no-grompp`` or ``--no-tpr`` only to inspect inputs. Repeat setup
+with preprocessing in a new directory to run them. Restore missing restart
+files before continuing. Use ``--no-continue`` only to replace every selected
+window. Limit a fresh start to the affected windows and ABFE legs.
 
 For replica-exchange calculations, ``optimize_fep_schedule`` reads the final
 complete exchange-probability table and writes a damped schedule without
@@ -55,7 +68,6 @@ PLUMED-patched ``gmx_mpi``, MPI, and a compatible dual-state topology.
        -p hybrid.top \
        -c equilibrated.gro \
        --replicas 32 \
-       --temperature 300 \
        --max-temperature 1200 \
        --hot-distance 0.4 \
        -o fep_rest
@@ -72,8 +84,16 @@ The charge/vdW phase boundaries remain fixed. ``analyze_fep_rest`` accepts the
 same ``--convergence-blocks`` option and reuses cached cross-Hamiltonian
 energies for every estimate.
 
-The topology restrictions and installation steps are documented in
-``example/fep/README.md``. Review the generated manifest and hot-region
+Keep the original ``plumed.dat`` with the manifest. FEP/REST checks its
+contents before launching, resuming and analyzing runs. Older manifests
+without a PLUMED checksum require their original release or a fresh run.
+Energy reuse requires matching trajectory, TPR, engine, execution options
+and energy checksums.
+
+The physical temperature is taken from the MDP. Setup stops when a constrained
+bond changes its length between the states, because the reruns of the analysis
+would be refused; ``--unify-constraint-lengths`` keeps the state-A length.
+Review the generated manifest and hot-region
 selection before production. ``setup_fep_rest`` stages charge and van der
 Waals changes separately and writes soft-core van der Waals settings with
 ``sc-coul = no``. For a transformation with substantially different endpoint
@@ -91,6 +111,16 @@ Prepare atom-order-preserving endpoint structures and GAFF2 topology files,
 then build a PMX single-topology ligand with ``pmx_ligand_hybrid``. Replace
 the physical ligand in the complex and solvent endpoint systems with that
 hybrid by using ``assemble_hybrid_system``.
+
+Pass ``--rbfe-leg complex`` and ``--rbfe-leg solvent`` to the corresponding
+``setup_fep --mode transform`` or ``setup_fep_rest`` calls. Keep the PMX assembly
+manifest with the topology or supply ``--ligand-a`` and ``--ligand-b`` explicitly.
+Both results must describe the same ordered ligand pair.
+
+Keep each leg's ``.json.verified`` file next to its JSON result and preserve
+the relative path to the manifest. Combination verifies the result and
+current window files. The legs must have distinct TPRs. Repeat a failed or
+partial analysis before combining.
 
 Equilibrate both end states with ``equilibrate_fep``. Use
 ``setup_fep_rest``, ``run_fep``, and ``analyze_fep_rest`` independently for
@@ -125,10 +155,16 @@ Explicit one-based anchor atoms are recommended:
    $ pixi run mdtbx run_abfe --path abfe --ntomp 1
    $ pixi run mdtbx analyze_abfe --path abfe -b 2000
 
+GROMACS 2025.1 to 2026.3 give wrong energies when LJ-PME, the default of
+``setup_abfe``, is combined with free energy, so mdtbx refuses GROMACS 2025 and
+later in that case. Use GROMACS 2024 or earlier, or ``--dispersion correction``.
+
+Keep the five leg manifests and ``abfe_manifest.json`` together. The cycle
+checksum binds each leg to its role and the original restraint settings.
+
 Inspect ``abfe_manifest.json`` before running production. Charged-ligand
 finite-size corrections are not calculated automatically; supply externally
-calculated corrections to ``analyze_abfe``. See ``example/abfe/README.md`` for
-the complete cycle, result files, symmetry numbers, and corrections.
+calculated corrections to ``analyze_abfe``.
 When ``--anchor-trajectory`` is provided, explicit anchors are averaged over
 the sampled frames; automatic anchors are ranked by restraint-weighted distance,
 angle, and circular dihedral variance. Optimized schedules can be supplied per

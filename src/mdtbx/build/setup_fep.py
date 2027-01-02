@@ -1,17 +1,25 @@
 import argparse
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from ..logger import generate_logger
 from ..utils.fep import (
     FEP_MANIFEST,
     FEP_SCHEMA_VERSION,
+    add_rbfe_args,
+    preparation_hashes,
+    rbfe_metadata,
     build_lambda_schedule,
     format_lambdas,
     render_fep_mdp,
+    require_correct_lj_pme,
+    uses_lj_pme,
+    round_schedule,
     soft_core_mdp_settings,
 )
 from ..utils.fep_schedule import load_optimized_schedule
+from ..utils.gmx import grompp_log
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -157,6 +165,7 @@ def add_subcmd(subparsers):
         action="store_true",
         help="Generate MDP files without creating TPR files",
     )
+    add_rbfe_args(parser)
     parser.set_defaults(func=run)
 
 
@@ -197,7 +206,7 @@ def _fep_settings(args, schedule, state):
         "separate-dhdl-file": "yes",
         "nstdhdl": args.nstdhdl,
     }
-    if "fep" in schedule:
+    if args.mode == "transform":
         settings["fep-lambdas"] = format_lambdas(schedule["fep"])
         settings.update(soft_core_mdp_settings(coulomb=True))
         return settings
@@ -255,6 +264,7 @@ def run(args):
     _validate_args(args)
     mdp_path = _existing_file(args.mdp, "MDP file")
     topology = _existing_file(args.topology, "Topology")
+    rbfe = rbfe_metadata(args, topology, args.mode)
     structure = _existing_file(args.structure, "Structure")
     reference = (
         _existing_file(args.reference, "Reference structure")
@@ -289,13 +299,16 @@ def run(args):
             coul_lambdas=args.coul_lambdas,
             vdw_lambdas=args.vdw_lambdas,
         )
+    schedule = round_schedule(schedule)
     window_count = len(next(iter(schedule.values())))
+    base_mdp = mdp_path.read_text()
+    if not args.no_grompp:
+        require_correct_lj_pme(args.gmx, [base_mdp])
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):
         raise FileExistsError(f"Output directory is not empty: {outdir}")
     outdir.mkdir(parents=True, exist_ok=True)
 
-    base_mdp = mdp_path.read_text()
     windows = []
     width = max(3, len(str(window_count - 1)))
     for state in range(window_count):
@@ -318,19 +331,20 @@ def run(args):
                 index=index,
                 window_dir=window_dir,
             )
-            run_cmd(
-                command,
-                cwd=topology.parent,
-                log=f"Prepared FEP window {state}",
-            )
+            with grompp_log(output_mdp) as capture:
+                run_cmd(command, cwd=topology.parent, **capture)
 
         window = {"index": state, "directory": directory_name}
+        if not args.no_grompp:
+            window.update(preparation_hashes(output_mdp.with_suffix(".tpr")))
         for component, values in schedule.items():
             window[f"{component}_lambda"] = values[state]
         windows.append(window)
 
     manifest = {
         "schema_version": FEP_SCHEMA_VERSION,
+        "run_id": uuid4().hex,
+        "rbfe": rbfe,
         "mode": args.mode,
         "molecule_type": args.moltype,
         "base_mdp": str(mdp_path),
@@ -342,6 +356,7 @@ def run(args):
         "index": str(index) if index else None,
         "deffnm": args.deffnm,
         "gmx_executable": args.gmx,
+        "lj_pme": uses_lj_pme(base_mdp),
         "prepared": not args.no_grompp,
         "lambda_components": schedule,
         "schedule_source": str(schedule_source) if schedule_source else None,
@@ -349,3 +364,4 @@ def run(args):
     }
     (outdir / FEP_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info(f"Generated {window_count} FEP windows in {outdir}")
+    return manifest

@@ -1,7 +1,9 @@
 import argparse
+import shutil
 from pathlib import Path
 
 from ..logger import generate_logger
+from ..utils.amber import split_frcmod
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -129,10 +131,12 @@ CHARGE {args.charge}
     ]
     run_cmd(cmd, log=f"{args.resname}.prepin generated")
 
-    parm10_path = (
-        Path(__file__).parent.parent.parent
-        / ".pixi/envs/default/dat/leap/parm/parm10.dat"
-    )
+    antechamber = shutil.which("antechamber")
+    if antechamber is None:
+        raise FileNotFoundError("antechamber not found on PATH")
+    parm10_path = Path(antechamber).parent.parent / "dat/leap/parm/parm10.dat"
+    if not parm10_path.is_file():
+        raise FileNotFoundError(f"parm10.dat not found: {parm10_path}")
     cmd = [
         "parmchk2",
         "-i",
@@ -148,17 +152,6 @@ CHARGE {args.charge}
     ]
     run_cmd(cmd, log=f"{args.resname}_1.frcmod generated")
 
-    lines = []
-    with open(f"{args.resname}_1.frcmod") as f:
-        for line in f:
-            line = line.rstrip()
-            if "ATTN" not in line:
-                lines.append(line)
-    content = "\n".join(lines)
-    with open(f"{args.resname}_1.frcmod", "w") as f:
-        f.write(content + "\n")
-    LOGGER.info(f"{args.resname}_1.frcmod updated")
-
     cmd = [
         "parmchk2",
         "-i",
@@ -171,3 +164,21 @@ CHARGE {args.charge}
         "gaff2",
     ]
     run_cmd(cmd, log=f"{args.resname}_2.frcmod generated")
+
+    terms = split_frcmod(f"{args.resname}_1.frcmod", f"{args.resname}_2.frcmod")
+    if terms["missing"]:
+        LOGGER.warning(
+            "No parameter in parm10 or GAFF2: %s", ", ".join(terms["missing"])
+        )
+    if terms["default"]:
+        LOGGER.warning("Generic default parameters: %s", ", ".join(terms["default"]))
+    return {
+        "outputs": [
+            f"{args.resname}.prepin",
+            f"{args.resname}_1.frcmod",
+            f"{args.resname}_2.frcmod",
+        ],
+        "charge_e": args.charge,
+        "missing_parameters": terms["missing"],
+        "default_parameters": terms["default"],
+    }

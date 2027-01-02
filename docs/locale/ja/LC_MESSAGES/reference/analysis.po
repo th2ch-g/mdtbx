@@ -8,16 +8,16 @@ msgid ""
 msgstr ""
 "Project-Id-Version: mdtbx 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-07-27 01:38+0900\n"
+"POT-Creation-Date: 2027-01-01 04:19+0900\n"
 "PO-Revision-Date: 2026-07-27 00:00+0900\n"
 "Last-Translator: mdtbx contributors\n"
-"Language-Team: Japanese\n"
 "Language: ja\n"
+"Language-Team: Japanese\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=1; plural=0;\n"
-"Generated-By: Babel 2.18.0\n"
+"Generated-By: Babel 2.17.0\n"
 
 #: ../../reference/analysis.rst:2
 msgid "Analysis commands"
@@ -71,6 +71,10 @@ msgstr "出力JSONファイル"
 msgid "GROMACS executable; defaults to the setup executable"
 msgstr "GROMACS実行ファイル。デフォルトでsetup時の実行ファイルを使用する"
 
+#: ../../../<autoprogram>:1
+msgid "Number of equal-duration convergence blocks for each leg"
+msgstr "各legの収束を調べる等時間blockの数"
+
 #: ../../reference/analysis.rst:13
 msgid "analyze_fep"
 msgstr "analyze_fep"
@@ -92,8 +96,16 @@ msgid "Ending time [ps]"
 msgstr "終了時刻［ps］"
 
 #: ../../../<autoprogram>:1
+msgid "Supply temperature [K] when missing or verify the recorded temperature"
+msgstr "温度［K］の記録がない場合は指定し、記録がある場合は一致を確認する"
+
+#: ../../../<autoprogram>:1
 msgid "Output prefix"
 msgstr "出力prefix"
+
+#: ../../../<autoprogram>:1
+msgid "Number of equal-duration convergence blocks; 0 disables analysis"
+msgstr "収束を調べる等時間blockの数。0で無効"
 
 #: ../../reference/analysis.rst:21
 msgid "analyze_fep_rest"
@@ -115,46 +127,54 @@ msgstr "energy sampleをN個ごとに使用する"
 msgid "Regenerate cached cross-Hamiltonian energies"
 msgstr "cache済みcross-Hamiltonian energyを再生成する"
 
+#: ../../../<autoprogram>:1
+msgid "Enable GPU nonbonded and PME offload for reruns"
+msgstr "rerunの非結合相互作用とPMEをGPUで計算する"
+
+#: ../../../<autoprogram>:1
+msgid "OpenMP thread count for each rerun"
+msgstr "各rerunのOpenMP thread数"
+
 #: ../../reference/analysis.rst:29
-msgid "extract_ave_str"
-msgstr "extract_ave_str"
+msgid "optimize_fep_schedule"
+msgstr "optimize_fep_schedule"
 
 #: ../../../<autoprogram>:1
-msgid "mdtbx extract_ave_str"
-msgstr "mdtbx extract_ave_str"
+msgid "mdtbx optimize_fep_schedule"
+msgstr "mdtbx optimize_fep_schedule"
 
 #: ../../../<autoprogram>:1
-msgid "Topology file (.gro, .pdb)"
-msgstr "トポロジーファイル（.gro、.pdb）"
+msgid "GROMACS replica-exchange log; defaults to the first window log"
+msgstr "GROMACSのreplica交換log。既定は最初のwindowのlog"
 
 #: ../../../<autoprogram>:1
-msgid "Trajectory file (.xtc, .trr)"
-msgstr "トラジェクトリファイル（.xtc、.trr）"
+msgid "One-based optimization iteration used for damping"
+msgstr "減衰に使う最適化の反復番号(1から)"
 
 #: ../../../<autoprogram>:1
-msgid "Selection (MDtraj atom selection language)"
-msgstr "選択式（MDTraj原子選択言語）"
+msgid "Probability floor used when redistributing states"
+msgstr "状態を再配置するときの確率の下限"
 
 #: ../../../<autoprogram>:1
-msgid "Output struxture file"
-msgstr "出力構造ファイル"
-
-#: ../../../<autoprogram>:1
-msgid "Use gmx"
-msgstr "gmxを使用する"
-
-#: ../../../<autoprogram>:1
-msgid "Index file (.ndx)"
-msgstr "indexファイル（.ndx）"
+msgid "Output schedule JSON"
+msgstr "出力するschedule JSON"
 
 #: ../../reference/analysis.rst:37
-msgid "extract_str"
-msgstr "extract_str"
+msgid "analyze_rbfe"
+msgstr "analyze_rbfe"
 
 #: ../../../<autoprogram>:1
-msgid "mdtbx extract_str"
-msgstr "mdtbx extract_str"
+msgid "mdtbx analyze_rbfe"
+msgstr "mdtbx analyze_rbfe"
 
 #: ../../../<autoprogram>:1
-msgid "Time to extract structure"
-msgstr "構造を抽出する時刻"
+msgid "Complex-leg result JSON"
+msgstr "complex側の結果JSON"
+
+#: ../../../<autoprogram>:1
+msgid "Solvent-leg result JSON"
+msgstr "solvent側の結果JSON"
+
+#: ../../../<autoprogram>:1
+msgid "Expected temperature [K]; default: the one both legs record"
+msgstr "想定する温度 [K]。既定は両legに記録された温度"

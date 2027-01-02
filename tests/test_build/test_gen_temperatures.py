@@ -4,11 +4,20 @@ gen_temperatures unit tests
 Tests the pure computation helper (calc_mu) and the validation logic (run).
 """
 
+import math
 import types
 
 import pytest
 
-from mdtbx.build.gen_temperatures import A0, A1, B0, B1, calc_mu, run
+from mdtbx.build.gen_temperatures import (
+    A0,
+    A1,
+    B0,
+    B1,
+    calc_mu,
+    exchange_statistics,
+    run,
+)
 
 
 class TestCalcMu:
@@ -105,3 +114,31 @@ class TestGenTemperaturesRun:
         args = self._base_args(alg=1)
         with pytest.raises(ValueError, match="constant volume"):
             run(args)
+
+    def test_every_interval_reaches_the_requested_probability(self):
+        result = run(self._base_args(thigh=400.0, tol=1e-6))
+
+        temperatures = result["temperatures_k"]
+        *inner, last = result["exchange_probabilities"]
+        assert temperatures == sorted(temperatures)
+        assert temperatures[-1] == 400.0
+        assert inner == pytest.approx([0.2] * len(inner), abs=2e-6)
+        assert last >= 0.2 - 1e-6
+
+
+def test_exchange_probability_matches_numerical_integration():
+    from scipy.integrate import quad
+
+    values = dict(nw=3000, nprot=1000, ndf=20000, flex_ener=30.0)
+    mu12, sigma, probability = exchange_statistics(300.0, 303.0, **values)
+    beta = (1 / 300.0 - 1 / 303.0) / 0.008314
+
+    def density(u):
+        exponent = -beta * max(u, 0.0) - (u - mu12) ** 2 / (2 * sigma**2)
+        return math.exp(exponent) / (sigma * math.sqrt(2 * math.pi))
+
+    expected = sum(
+        quad(density, low, high)[0]
+        for low, high in [(mu12 - 12 * sigma, 0.0), (0.0, mu12 + 12 * sigma)]
+    )
+    assert probability == pytest.approx(expected, rel=1e-6)

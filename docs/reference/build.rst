@@ -1,28 +1,12 @@
 System-building commands
 ========================
 
-add_ndx
--------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: add_ndx
-   :groups:
-
 addace
 ------
 
 .. autoprogram:: mdtbx.cli:create_parser()
    :prog: mdtbx
    :start_command: addace
-   :groups:
-
-addh
-----
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: addh
    :groups:
 
 addnme
@@ -41,52 +25,12 @@ amb2gro
    :start_command: amb2gro
    :groups:
 
-combine_pdb
------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: combine_pdb
-   :groups:
-
 build_solution
 --------------
 
 .. autoprogram:: mdtbx.cli:create_parser()
    :prog: mdtbx
    :start_command: build_solution
-   :groups:
-
-build_vacuum
-------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: build_vacuum
-   :groups:
-
-calc_ion_conc
--------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: calc_ion_conc
-   :groups:
-
-centering_gro
--------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: centering_gro
-   :groups:
-
-fill_chainname
---------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: fill_chainname
    :groups:
 
 find_bond
@@ -105,28 +49,12 @@ gen_am1bcc
    :start_command: gen_am1bcc
    :groups:
 
-extract_ligand
---------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: extract_ligand
-   :groups:
-
 gen_distres
 -----------
 
 .. autoprogram:: mdtbx.cli:create_parser()
    :prog: mdtbx
    :start_command: gen_distres
-   :groups:
-
-gen_loop_aa
------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: gen_loop_aa
    :groups:
 
 gen_modres_am1bcc
@@ -169,14 +97,6 @@ gen_temperatures
    :start_command: gen_temperatures
    :groups:
 
-modeling_cf
------------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: modeling_cf
-   :groups:
-
 mutate
 ------
 
@@ -191,14 +111,6 @@ mv_crds_mol2
 .. autoprogram:: mdtbx.cli:create_parser()
    :prog: mdtbx
    :start_command: mv_crds_mol2
-   :groups:
-
-place
------
-
-.. autoprogram:: mdtbx.cli:create_parser()
-   :prog: mdtbx
-   :start_command: place
    :groups:
 
 place_solvent

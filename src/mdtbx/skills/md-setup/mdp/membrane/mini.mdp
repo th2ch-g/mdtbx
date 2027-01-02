@@ -1,0 +1,15 @@
+define                  = -DPOSRES -DPOSRES_FC=4000.0 -DPOSRES_LIPID -DPOSRES_LIPID_FC=100.0
+integrator              = steep
+emtol                   = 1000.0
+nsteps                  = 200000
+nstlist                 = 10
+cutoff-scheme           = Verlet
+rlist                   = 0.9
+vdwtype                 = Cut-off
+vdw-modifier            = None
+DispCorr                = EnerPres
+rvdw                    = 0.9
+coulombtype             = PME
+rcoulomb                = 0.9
+;
+constraints             = none

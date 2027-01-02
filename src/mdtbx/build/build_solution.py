@@ -1,11 +1,12 @@
 import argparse
 import json
+import math
 from pathlib import Path
-import sys
 from ..config import SYSTEM_NAME
 from ..logger import generate_logger
+from ..utils.amber import check_net_charge, summarize_amber_system
+from ..utils.ions import calc_ion_conc_from_volume
 from ..utils.tleap import run_tleap
-from .calc_ion_conc import calc_ion_conc_from_volume
 from .packmol_water import repack_water
 
 LOGGER = generate_logger(__name__)
@@ -187,8 +188,7 @@ def run(args):
                 if args.ligparam is not None:
                     parts = args.ligparam.split(":")
                     if len(parts) != 2:
-                        LOGGER.error("--ligparam must be in FRCMOD:LIB format")
-                        sys.exit(1)
+                        raise ValueError("--ligparam must be in FRCMOD:LIB format")
                     frcmod, lib = (
                         str(Path(value).expanduser().resolve()) for value in parts
                     )
@@ -214,6 +214,7 @@ loadoff {lib}
                     cmd = f"""
 addionsrand {SYSTEM_NAME} {args.cation} {ion_num}
 addionsrand {SYSTEM_NAME} {args.anion} 0
+addionsrand {SYSTEM_NAME} {args.cation} 0
                     """
                     line = line.replace("ADDION", cmd)
             if "ADDPRECMD" in line:
@@ -248,6 +249,14 @@ addionsrand {SYSTEM_NAME} {args.anion} 0
             json.dumps(packmol_report, indent=2) + "\n"
         )
 
-    LOGGER.info(
-        f"{args.outdir}/leap.parm7 {args.outdir}/leap.rst7 {args.outdir}/leap.pdb generated"
-    )
+    system = summarize_amber_system(outdir / "leap.parm7")
+    check_net_charge(system["net_charge_e"], neutral=not args.noions)
+    LOGGER.info(f"Built system: {system}")
+    return {
+        "outputs": [str(outdir / f"leap.{ext}") for ext in ("parm7", "rst7", "pdb")],
+        "box_angstrom": list(args.boxsize),
+        "salt_pairs_requested": 0
+        if args.noions
+        else calc_ion_conc_from_volume(math.prod(args.boxsize), args.ion_conc),
+        **system,
+    }

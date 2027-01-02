@@ -11,6 +11,7 @@ _FLOAT_TOKEN = re.compile(r"(?<!\S)[+-]?(?:\d+\.\d*|\.\d+|\d+(?:[eE][+-]?\d+))(?
 
 
 def parse_exchange_probabilities(text, state_count):
+    """Read the averaged acceptance probabilities, not the realized exchange rates."""
     if state_count < 2:
         raise ValueError("At least 2 states are required")
     lines = text.splitlines()
@@ -26,7 +27,10 @@ def parse_exchange_probabilities(text, state_count):
         )
         candidates = []
         for line in lines[marker + 1 : stop]:
-            if not line.lstrip().lower().startswith("repl"):
+            lowered = line.lower()
+            if "number of exchanges" in lowered or "empirical" in lowered:
+                break
+            if not lowered.lstrip().startswith("repl"):
                 continue
             values = [float(value) for value in _FLOAT_TOKEN.findall(line)]
             if len(values) == expected and all(0.0 <= value <= 1.0 for value in values):
@@ -290,4 +294,15 @@ def load_optimized_schedule(path, *, expected_mode=None, expected_workflow=None)
         )
     ):
         raise ValueError("FEP schedule coordinates do not match its lambda components")
+    expected = components_from_coordinates(
+        data.get("mode"), data.get("source_workflow"), coordinates
+    )
+    if set(expected) != set(components) or any(
+        not math.isclose(float(value), reference, abs_tol=1.0e-9)
+        for name, reference_values in expected.items()
+        for value, reference in zip(components[name], reference_values)
+    ):
+        raise ValueError(
+            f"FEP schedule components are not valid for mode {data.get('mode')!r}"
+        )
     return schedule_path, data

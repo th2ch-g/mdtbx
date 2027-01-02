@@ -4,7 +4,7 @@ from pymol import cmd, editor
 
 from ..logger import generate_logger
 from ..utils.pymol_session import pymol_session
-from .pdb_caps import normalize_methyl_hydrogen_names
+from .pdb_caps import attach_cap, repair_caps, terminal_atom
 
 LOGGER = generate_logger(__name__)
 
@@ -33,21 +33,11 @@ def add_subcmd(subparsers):
 def run(args):
     with pymol_session(cmd, args.structure):
         for chain in cmd.get_chains("target and polymer.protein"):
-            if chain:
-                selection = f"first (chain {chain}) and name N"
-            else:
-                selection = "first polymer.protein and name N"
-            editor.attach_amino_acid(selection, "ace")
+            atom = terminal_atom(cmd, chain, "N", "C", min)
+            attach_cap(cmd, editor, atom, "ace")
             LOGGER.info(f"ACE added to chain '{chain}'")
         cmd.set("retain_order", 0)
         cmd.sort()
         cmd.save(f"{args.output_prefix}.pdb")
-
-    with open(f"{args.output_prefix}.pdb") as ref:
-        lines = [
-            normalize_methyl_hydrogen_names(line) if "ACE" in line else line
-            for line in ref
-        ]
-
-    with open(f"{args.output_prefix}.pdb", "w") as f:
-        f.writelines(lines)
+    repair_caps(f"{args.output_prefix}.pdb")
+    return {"outputs": [f"{args.output_prefix}.pdb"]}

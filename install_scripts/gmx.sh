@@ -1,38 +1,19 @@
-#!/bin/bash
-set -e
-
+#!/usr/bin/env bash
+NAME="GROMACS"
 VERSION="2025.1"
-INSTALL_PREFIX="${PWD}/gromacs-${VERSION}/"
-thread=12
-SIMD="AVX_512"
+SHA256="0adf621a80fd8043f8defec84ce02811c0cdf42a052232890932d81f25c4d28a" # pragma: allowlist secret
+SUMMARY="GROMACS with thread-MPI, for one node."
+# shellcheck source=install_scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# shellcheck source=install_scripts/gromacs_common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/gromacs_common.sh"
 
-# source /home/apps/Modules/init/bash
-# module purge
-# module load cmake gcc cuda
-
-URL="https://ftp.gromacs.org/gromacs/gromacs-${VERSION}.tar.gz"
-wget $URL
-tar -zxvf gromacs-${VERSION}.tar.gz
-rm -f gromacs-${VERSION}.tar.gz
-cd gromacs-${VERSION}
-mkdir build
-cd build
-
-# see compiling option in https://manual.gromacs.org/current/install-guide/index.html
-
-cmake .. \
+parse_arguments "$@"
+begin
+need gcc g++
+gromacs_fetch
+gromacs_build "$([[ "$DOUBLE" == ON ]] && echo gmx_d || echo gmx)" \
     -DGMX_MPI=OFF \
-    -DGMX_OPENMP=ON \
-    -DGMX_GPU=CUDA \
-    -DGMX_DOUBLE=OFF \
-    -DCMAKE_INSTALL_PREFIX=$INSTALL_PREFIX \
-    -DGMX_SIMD=$SIMD \
-    -DGMX_FFT_LIBRARY=fftw3 \
+    -DGMX_BUILD_OWN_FFTW=ON \
     -DCMAKE_C_COMPILER=gcc \
     -DCMAKE_CXX_COMPILER=g++
-
-make -j $thread
-# make check -j $thread
-make install -j $thread
-
-echo "done"

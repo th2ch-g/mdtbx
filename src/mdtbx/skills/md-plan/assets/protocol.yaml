@@ -1,0 +1,57 @@
+# Every value here must be found again in the finished system or run.
+# source: user | default | agent
+# check:  code: PATH in facts.json | agent: how it is measured | user
+# expected may be a value, a list, or {min: X, max: Y} for a criterion.
+title: Example protein in water
+question: What the calculation has to answer
+items:
+  - id: water-model
+    stage: setup
+    what: Water model
+    expected: tip3p
+    source: default
+    check:
+      agent: read the water line of leap.log
+  - id: sodium
+    stage: setup
+    what: Na+ ions, 0.15 M in a 100 Å cube
+    expected: 90
+    source: user
+    check:
+      code: system/ions/Na+(+1)
+  - id: restrained-atoms
+    stage: setup
+    what: Backbone atoms restrained during equilibration
+    expected: 640
+    source: default
+    check:
+      code: system/restraints/atoms
+  - id: protonation
+    stage: setup
+    what: Protonation states at pH 7.4
+    expected: accepted by the user
+    source: agent
+    check: user
+  - id: temperature
+    stage: run
+    phase: production
+    what: Thermostat temperature (K)
+    expected: [310]
+    source: user
+    check:
+      code: mdp/ref-t
+  - id: length
+    stage: run
+    phase: production
+    what: Length of one production segment (ns)
+    expected: 10
+    source: user
+    check:
+      code: log/time_ns
+  - id: rmsd-fit
+    stage: analysis
+    what: Atoms used for the RMSD fit
+    expected: 160
+    source: agent
+    check:
+      agent: count the CA atoms selected in reference and trajectory

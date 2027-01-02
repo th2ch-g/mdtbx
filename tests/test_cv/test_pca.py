@@ -5,6 +5,7 @@ Tests PCA with MDtraj + scikit-learn (the gmx=False path).
 """
 
 import types
+from pathlib import Path
 import shutil
 
 import numpy as np
@@ -15,7 +16,16 @@ def _mock_gmx_outputs(
     monkeypatch, eigenvector_source, eigenvalue_source, projection_source
 ):
     def fake_run(command, **_kwargs):
-        if command[1] == "covar":
+        if command[1] == "make_ndx":
+            count = sum(
+                line.startswith(("ATOM", "HETATM"))
+                for line in Path(command[3]).read_text().splitlines()
+            )
+            Path(command[-1]).write_text(
+                "[ Backbone ]\n" + " ".join(str(i + 1) for i in range(count))
+            )
+        elif command[1] == "covar":
+            assert "-l" in command and "-av" in command
             shutil.copy2(eigenvalue_source, command[command.index("-o") + 1])
             shutil.copy2(eigenvector_source, command[command.index("-v") + 1])
         elif command[1] == "anaeig":
@@ -161,6 +171,7 @@ class TestPcaRun:
             out,
             output_average=out_average,
             selection_cal_trj="name CA",
+            selection_cal_ref="name CA",
         )
         run(args)
 
@@ -168,6 +179,45 @@ class TestPcaRun:
         topology = trajectory_files["traj"].topology
         assert average.n_atoms == len(topology.select("name CA"))
         assert average.n_atoms < topology.n_atoms
+
+    @pytest.mark.parametrize("reference", ["resid 9999", "all", "name C"])
+    def test_invalid_reference_selection(self, trajectory_files, tmp_path, reference):
+        from mdtbx.cv.pca import run
+
+        out = tmp_path / "invalid.npy"
+        args = self._make_args(
+            trajectory_files,
+            out,
+            selection_cal_trj="name CA",
+            selection_cal_ref=reference,
+        )
+        with pytest.raises(ValueError, match="selection_cal_ref"):
+            run(args)
+        assert not out.exists()
+
+    def test_fit_reference_must_match_atom_order(self, trajectory_files, tmp_path):
+        from mdtbx.cv.pca import run
+
+        args = self._make_args(
+            trajectory_files,
+            tmp_path / "pca.npy",
+            selection_fit_trj="name CA",
+            selection_fit_ref="name C",
+        )
+        with pytest.raises(ValueError, match="selection_fit_ref"):
+            run(args)
+
+    def test_reference_residue_numbers_may_differ(self, trajectory_files, tmp_path):
+        from mdtbx.cv.pca import run
+
+        ref = tmp_path / "renumbered.pdb"
+        traj = trajectory_files["traj"][0]
+        for residue in traj.topology.residues:
+            residue.resSeq += 10
+        traj.save_pdb(str(ref))
+        args = self._make_args(trajectory_files, tmp_path / "pca.npy")
+        args.reference = str(ref)
+        run(args)
 
     def test_nested_output_directories_are_created(self, trajectory_files, tmp_path):
         from mdtbx.cv.pca import run
@@ -223,8 +273,8 @@ class TestPcaRun:
         eigenvec_trj.time = np.array([-1.0, 0.0, 4.0, 1.0])
         eigenvec_trj.save_trr(str(eigenvec_path))
 
-        eigenval_path.write_text("1 4.0\n2 1.0\n")
-        proj_path.write_text("0.1 0.2\n0.3 0.4\n")
+        eigenval_path.write_text("1 4.0\n2 1.0\n3 5.0\n")
+        proj_path.write_text("0 0.1\n1 0.3\n\n0 0.2\n1 0.4\n")
 
         _mock_gmx_outputs(
             monkeypatch,
@@ -236,11 +286,11 @@ class TestPcaRun:
         args = types.SimpleNamespace(
             topology=trajectory_files["pdb"],
             trajectory=trajectory_files["xtc"],
-            reference=trajectory_files["pdb"],
+            reference="ignored.pdb",
             selection_cal_trj="Backbone",
-            selection_cal_ref="Backbone",
+            selection_cal_ref="Ignored",
             selection_fit_trj="Backbone",
-            selection_fit_ref="Backbone",
+            selection_fit_ref="Ignored",
             output=str(out),
             gmx=True,
             n_components=2,
@@ -253,12 +303,15 @@ class TestPcaRun:
         data = np.load(str(out_npz))
         saved_pc = np.load(str(out))
 
-        assert np.allclose(saved_pc, np.loadtxt(str(proj_path)))
+        assert data["reference_path"].item() == args.topology
+        assert data["selection_cal_ref"].item() == args.selection_cal_trj
+        assert data["selection_fit_ref"].item() == args.selection_fit_trj
+        assert np.allclose(saved_pc, [[0.1, 0.2], [0.3, 0.4]])
         assert data["components"].shape == (2, traj.n_atoms, 3)
         assert data["mean_xyz"].shape == (traj.n_atoms, 3)
         assert data["atom_names"].shape == (traj.n_atoms,)
         assert data["explained_variance"].tolist() == pytest.approx([4.0, 1.0])
-        assert data["explained_variance_ratio"].tolist() == pytest.approx([0.8, 0.2])
+        assert data["explained_variance_ratio"].tolist() == pytest.approx([0.4, 0.1])
         assert not list(tmp_path.glob("mdtbx-pca-*"))
 
     def test_output_npz_with_gmx_single_component(
@@ -295,7 +348,7 @@ class TestPcaRun:
         eigenvec_trj.save_trr(str(eigenvec_path))
 
         eigenval_path.write_text("1 4.0\n")
-        proj_path.write_text("0.1\n0.3\n")
+        proj_path.write_text("0 0.1\n1 0.3\n")
 
         _mock_gmx_outputs(
             monkeypatch,
@@ -352,8 +405,22 @@ def test_load_gmx_projections_removes_time_column(tmp_path):
     from mdtbx.cv.pca import _load_gmx_projections
 
     projections = tmp_path / "proj.xvg"
-    projections.write_text("0.0 1.0 2.0\n1.0 3.0 4.0\n")
+    projections.write_text("0.0 1.0\n1.0 3.0\n\n0.0 2.0\n1.0 4.0\n")
 
     values = _load_gmx_projections(projections, n_components=2)
 
     assert values.tolist() == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_gmx_group_preserves_source_order_and_rejects_partial_matches(tmp_path):
+    from mdtbx.cv.pca import _gmx_groups, _gmx_group
+
+    index = tmp_path / "test.ndx"
+    index.write_text("[ non-Protein ]\n2 4\n[ C-alpha ]\n39 5 15\n22 32\n")
+    groups = _gmx_groups(index)
+    for name in ("c-alpha", "1"):
+        number, atoms = _gmx_group(groups, name)
+        assert number == 1
+        assert atoms.tolist() == [38, 4, 14, 21, 31]
+    with pytest.raises(ValueError, match="Unknown or ambiguous"):
+        _gmx_group(groups, "Protein")

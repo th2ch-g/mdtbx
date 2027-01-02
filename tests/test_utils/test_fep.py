@@ -1,12 +1,16 @@
 import json
 
+from types import SimpleNamespace
+
 import pytest
 
+from mdtbx.utils import fep
 from mdtbx.utils.fep import (
     FEP_MANIFEST,
     build_lambda_schedule,
     load_fep_manifest,
     render_fep_mdp,
+    resolve_temperature,
     temperature_mdp_overrides,
 )
 
@@ -129,3 +133,63 @@ def test_load_fep_manifest_rejects_unsafe_window_path(tmp_path):
 
     with pytest.raises(ValueError, match="invalid window"):
         load_fep_manifest(tmp_path)
+
+
+def test_time_dependent_lambda_settings_are_removed():
+    from mdtbx.utils.fep import render_fep_mdp
+
+    text = render_fep_mdp(
+        "delta_lambda = 1e-5\ninit-lambda = 0\ndt = 0.002\n",
+        {"init-lambda-state": 3},
+    )
+
+    assert "delta" not in text
+    assert "init-lambda " not in text
+    assert "dt = 0.002" in text
+
+
+def test_temperature_comes_from_the_mdp_unless_requested(caplog):
+    text = "ref_t = 310 310 ; two groups\n"
+    assert resolve_temperature([text, "ref-t = 310\n"]) == 310.0
+    assert resolve_temperature([text], 310.0) == 310.0
+    with pytest.raises(ValueError, match="300, 310"):
+        resolve_temperature([text, "ref-t = 300\n"])
+    with pytest.raises(ValueError, match="no ref_t"):
+        resolve_temperature([text, "integrator = sd\n"], 310.0)
+    with pytest.raises(ValueError, match="300, 310"):
+        resolve_temperature([text, "reft = 300\n"])
+    assert resolve_temperature([text], 300.0) == 300.0
+
+
+@pytest.mark.parametrize(
+    "version, vdwtype, accepted",
+    [
+        ("2024.5-conda_forge", "PME", True),
+        ("2023.3", "PME", True),
+        ("2022.5-plumed_2.10.0", "PME", False),
+        ("2025.1", "Cut-off", True),
+        ("2025.1", "PME", False),
+        ("2026.3-conda_forge", "pme ; long range", False),
+        ("2025", "PME", False),
+        ("2025.6", "PME", False),
+        ("2026.5", "PME", False),
+    ],
+)
+def test_releases_with_wrong_lj_pme_energies_are_refused(
+    monkeypatch, version, vdwtype, accepted
+):
+    monkeypatch.setattr(
+        fep,
+        "run_cmd",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            stdout=f"GROMACS version:     {version}\nPrecision: mixed\n"
+        ),
+    )
+    mdp = f"integrator = md\nvdw-type = {vdwtype}\n"
+    if accepted:
+        fep.require_correct_lj_pme("gmx", [mdp])
+    else:
+        with pytest.raises(
+            ValueError, match="not reliable for free energies with LJ-PME"
+        ):
+            fep.require_correct_lj_pme("gmx", ["vdwtype = Cut-off", mdp])

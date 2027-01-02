@@ -142,3 +142,4 @@ def run(args):
     (outdir / "conversion_manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n"
     )
+    return manifest

@@ -138,7 +138,7 @@ def test_cluster_pbc_supplies_all_three_selections(tmp_path, monkeypatch):
         for command, kwargs in calls
         if command[:2] == ["gmx", "trjconv"] and "-pbc" in command
     ]
-    assert len(pbc_calls) == 2
+    assert len(pbc_calls) == 1
     assert all(kwargs["input"] == "Protein\nProtein\nSystem\n" for kwargs in pbc_calls)
 
 
@@ -177,3 +177,59 @@ def test_missing_trajectory_is_rejected_before_external_commands(tmp_path, monke
 
     with pytest.raises(FileNotFoundError, match="missing.xtc"):
         pacs_trjcat.run(args)
+
+
+def _pacs_args(trial_dir, **overrides):
+    values = dict(
+        trial_dir=str(trial_dir),
+        ref_structure=None,
+        fit_selection="Protein",
+        skip=1,
+        trjname="prd.xtc",
+        keep_selection="System",
+        centering_selection="Protein",
+        index=None,
+        pbc="mol",
+        keep_cycle_trj=False,
+    )
+    return Namespace(**{**values, **overrides})
+
+
+def _pacs_trial(tmp_path):
+    trial_dir = tmp_path / "trial"
+    for replica in (1, 2):
+        replica_dir = trial_dir / "cycle001" / f"replica{replica:03}"
+        replica_dir.mkdir(parents=True)
+        (replica_dir / "prd.xtc").write_text("trajectory")
+        (replica_dir / "rmmol_top.tpr").write_text("topology")
+    return trial_dir
+
+
+def test_nojump_runs_on_each_replica_before_concatenation(tmp_path, monkeypatch):
+    trial_dir = _pacs_trial(tmp_path)
+    commands = []
+    monkeypatch.setattr(
+        pacs_trjcat, "run_cmd", lambda command, **_kwargs: commands.append(command)
+    )
+
+    pacs_trjcat.run(_pacs_args(trial_dir, pbc="nojump"))
+
+    nojump = [index for index, command in enumerate(commands) if "nojump" in command]
+    first_join = next(i for i, command in enumerate(commands) if "trjcat" in command)
+    assert len(nojump) == 2
+    assert max(nojump) < first_join
+
+
+def test_user_files_survive(tmp_path, monkeypatch):
+    trial_dir = _pacs_trial(tmp_path)
+    backup = trial_dir / "#prd_all.xtc.1#"
+    backup.write_text("earlier result")
+    monkeypatch.setattr(pacs_trjcat, "run_cmd", lambda *args, **kwargs: None)
+
+    pacs_trjcat.run(_pacs_args(trial_dir))
+
+    assert backup.is_file()
+    reference = trial_dir / "rmmol_top.tpr"
+    reference.write_text("topology")
+    with pytest.raises(ValueError, match="overwritten"):
+        pacs_trjcat.run(_pacs_args(trial_dir, ref_structure=str(reference)))

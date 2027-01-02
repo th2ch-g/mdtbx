@@ -1,11 +1,19 @@
 import argparse
-import json
+import math
+import re
+import subprocess
 import tempfile
 from pathlib import Path
 
 from ..logger import generate_logger
-from ..utils.fep import KJ_TO_KCAL, load_fep_manifest
-from ..utils.convergence import convergence_ranges
+from ..utils.fep import (
+    KJ_TO_KCAL,
+    begin_leg_analysis,
+    load_fep_manifest,
+    verify_fep_windows,
+    write_leg_result,
+)
+from ..utils.convergence import convergence_ranges, sample_range
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -39,7 +47,7 @@ def add_subcmd(subparsers):
     parser.add_argument(
         "--temperature",
         type=float,
-        help="Override temperature [K]",
+        help="Supply temperature [K] when missing or verify the recorded temperature",
     )
     parser.add_argument(
         "-o",
@@ -58,6 +66,11 @@ def add_subcmd(subparsers):
         default=0,
         help="Number of equal-duration convergence blocks; 0 disables analysis",
     )
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Analyze incomplete windows and mark the result as partial",
+    )
     parser.set_defaults(func=run)
 
 
@@ -72,8 +85,27 @@ def _parse_total(stdout):
             index = fields.index(separator)
             if index == 0 or index + 1 >= len(fields):
                 break
-            return float(fields[index - 1]), float(fields[index + 1])
+            estimate = float(fields[index - 1]), float(fields[index + 1])
+            if not all(math.isfinite(value) for value in estimate):
+                raise ValueError(f"BAR estimate is not finite: {line.strip()}")
+            return estimate
     raise ValueError("Could not parse the total BAR estimate")
+
+
+def _dhdl_temperature(paths):
+    """Return the temperature recorded in the Delta H files, if any."""
+    temperatures = set()
+    for path in paths:
+        with Path(path).open() as handle:
+            for line in handle:
+                if not line.startswith(("#", "@")):
+                    break
+                match = re.search(r"\bT = ([0-9.eE+-]+) \(K\)", line)
+                if match:
+                    temperatures.add(float(match.group(1)))
+    if len(temperatures) > 1:
+        raise ValueError(f"FEP windows use different temperatures: {temperatures}")
+    return temperatures.pop() if temperatures else None
 
 
 def _prefixed_path(prefix, suffix):
@@ -99,7 +131,13 @@ def _bar_estimate(gmx, dhdl_files, prefix, begin, end, temperature):
         command.extend(["-e", str(end)])
     if temperature is not None:
         command.extend(["-temp", str(temperature)])
-    result = run_cmd(command, capture_output=True, text=True)
+    try:
+        result = run_cmd(command, capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        _prefixed_path(prefix, ".log").write_text(
+            f"{error.stdout or ''}\n{error.stderr or ''}"
+        )
+        raise
     log_text = result.stdout
     if result.stderr:
         log_text += f"\n{result.stderr}"
@@ -131,6 +169,15 @@ def run(args):
         raise ValueError("--convergence-blocks must be 0 or at least 2")
 
     base, manifest = load_fep_manifest(args.path)
+    if manifest.get("workflow") == "fep-rest":
+        raise ValueError(
+            "FEP/REST replicas differ in more than lambda; use analyze_fep_rest"
+        )
+    prefix = (
+        Path(args.output_prefix).expanduser() if args.output_prefix else base / "bar"
+    )
+    json_path = _prefixed_path(prefix, ".json")
+    sources = begin_leg_analysis(args.path, base, manifest, json_path)
     deffnm = manifest["deffnm"]
     gmx = args.gmx or manifest.get("gmx_executable", "gmx")
     dhdl_files = [
@@ -140,25 +187,40 @@ def run(args):
     missing = [path for path in dhdl_files if not path.is_file()]
     if missing:
         raise FileNotFoundError(f"Missing Delta H file: {missing[0]}")
+    allow_partial = getattr(args, "allow_partial", False)
+    statuses = verify_fep_windows(gmx, base, manifest, allow_partial=allow_partial)
+    temperature = _dhdl_temperature(dhdl_files)
+    if temperature is None:
+        temperature = args.temperature
+    elif args.temperature is not None and not math.isclose(
+        temperature, args.temperature, abs_tol=0.01
+    ):
+        raise ValueError(
+            f"--temperature {args.temperature:g} K differs from the simulated "
+            f"{temperature:g} K"
+        )
+    start, stop, partial = sample_range(
+        statuses,
+        enumerate(dhdl_files),
+        args.begin,
+        args.end,
+        allow_partial=allow_partial,
+    )
     ranges = (
         convergence_ranges(
             dhdl_files,
-            args.begin,
-            args.end,
+            start,
+            stop,
             convergence_blocks,
         )
         if convergence_blocks
         else None
     )
-    analysis_begin = ranges["effective_begin_ps"] if ranges else args.begin
-    analysis_end = ranges["effective_end_ps"] if ranges else args.end
+    analysis_begin = ranges["effective_begin_ps"] if ranges else start
+    analysis_end = ranges["effective_end_ps"] if ranges else stop
 
-    prefix = (
-        Path(args.output_prefix).expanduser() if args.output_prefix else base / "bar"
-    )
     prefix.parent.mkdir(parents=True, exist_ok=True)
     log_path = _prefixed_path(prefix, ".log")
-    json_path = _prefixed_path(prefix, ".json")
 
     delta_g, uncertainty, log_text = _bar_estimate(
         gmx,
@@ -166,19 +228,21 @@ def run(args):
         prefix,
         analysis_begin,
         analysis_end,
-        args.temperature,
+        temperature,
     )
     log_path.write_text(log_text)
     output = {
+        "partial": partial,
         "method": "BAR",
         "mode": manifest["mode"],
+        "rbfe": manifest.get("rbfe"),
         "delta_g_kj_mol": delta_g,
         "uncertainty_kj_mol": uncertainty,
         "delta_g_kcal_mol": delta_g * KJ_TO_KCAL,
         "uncertainty_kcal_mol": uncertainty * KJ_TO_KCAL,
         "begin_ps": analysis_begin,
         "end_ps": analysis_end,
-        "temperature_k": args.temperature,
+        "temperature_k": temperature,
         "windows": len(dhdl_files),
     }
     if convergence_blocks:
@@ -193,7 +257,7 @@ def run(args):
                     temporary_root / f"block_{index:03d}",
                     range_begin,
                     range_end,
-                    args.temperature,
+                    temperature,
                 )
                 block_estimates.append(
                     _convergence_entry(index, range_begin, range_end, value, error)
@@ -205,7 +269,7 @@ def run(args):
                     temporary_root / f"cumulative_{index:03d}",
                     range_begin,
                     range_end,
-                    args.temperature,
+                    temperature,
                 )
                 cumulative_estimates.append(
                     _convergence_entry(index, range_begin, range_end, value, error)
@@ -226,7 +290,7 @@ def run(args):
             "block_estimates": block_estimates,
             "cumulative_estimates": cumulative_estimates,
         }
-    json_path.write_text(json.dumps(output, indent=2) + "\n")
+    write_leg_result(json_path, output, sources)
     LOGGER.info(
         "Delta G = %.3f +/- %.3f kJ/mol (%.3f +/- %.3f kcal/mol)",
         delta_g,
@@ -234,3 +298,4 @@ def run(args):
         output["delta_g_kcal_mol"],
         output["uncertainty_kcal_mol"],
     )
+    return output

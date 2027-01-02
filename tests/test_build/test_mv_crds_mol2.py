@@ -124,3 +124,18 @@ def test_run_can_match_duplicate_names_by_atom_index(tmp_path):
     ]
     assert "1 C 1 2 3" in atom_lines[0]
     assert "2 C 4 5 6" in atom_lines[1]
+
+
+def test_file_without_atoms_is_rejected(tmp_path):
+    from types import SimpleNamespace
+
+    from mdtbx.build.mv_crds_mol2 import run
+
+    empty = tmp_path / "empty.mol2"
+    empty.write_text("@<TRIPOS>MOLECULE\r\nLIG\r\n")
+    args = SimpleNamespace(
+        reference=str(empty), coordinates=str(empty), output=str(tmp_path / "o.mol2")
+    )
+
+    with pytest.raises(ValueError, match="No ATOM records"):
+        run(args)

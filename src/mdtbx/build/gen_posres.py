@@ -3,7 +3,7 @@ import os
 import re
 from pathlib import Path
 
-from ..utils.atom_selection_parser import AtomSelector
+from ..utils.atom_selection_parser import AtomSelector, Protein
 from ..utils.parse_top import GromacsTopologyParser
 from ..utils.common_args import add_selection_arg, add_topology_arg
 from ..logger import generate_logger
@@ -18,9 +18,28 @@ def _preprocessor_symbol(output_prefix: str) -> str:
     return symbol
 
 
+def _check_modified_residues(selector, atoms, molecule):
+    residues = {}
+    for atom in atoms:
+        if not Protein().eval(atom):
+            residues.setdefault((atom["resid"], atom["resname"]), []).append(atom)
+    for (number, name), group in residues.items():
+        if not {"N", "CA", "C", "O"} <= {atom["name"] for atom in group}:
+            continue
+        if any(
+            selector.eval({**atom, "_protein": True}) and not selector.eval(atom)
+            for atom in group
+        ):
+            raise ValueError(
+                f"{molecule} residue {number} ({name}) has a peptide backbone but is "
+                "outside the protein selection. Include it by residue and atom name "
+                f"or explicitly exclude it with 'and not resname {name}'."
+            )
+
+
 def add_subcmd(subparsers):
     """
-    mdtbx gen_posres -g structure.gro -p topology.top
+    mdtbx gen_posres -p topology.top -s "protein and backbone"
     """
     parser = subparsers.add_parser(
         "gen_posres",
@@ -57,8 +76,18 @@ def run(args):
     const = _preprocessor_symbol(args.output_prefix)
     force_const = const + "_FC"
     all_moleculetypes = parser.get_all_moleculetypes()
+    if re.search(r"\b(protein|backbone|sidechain)\b", args.selection):
+        for molecule in all_moleculetypes:
+            _check_modified_residues(selector, parser.get_atoms_in(molecule), molecule)
     LOGGER.info(f"all_moleculetypes: {all_moleculetypes}")
+    if parser.external_moleculetypes:
+        LOGGER.warning(
+            "Molecules defined in included files are not selected: %s",
+            ", ".join(parser.external_moleculetypes),
+        )
     pad_count = 0
+    restrained = {}
+    outputs = []
     for moleculetypes in all_moleculetypes:
         atoms = parser.get_atoms_in(moleculetypes)
         target_atom_indices = []
@@ -71,7 +100,9 @@ def run(args):
             LOGGER.info(f"Skip {moleculetypes}")
             continue
 
+        restrained[moleculetypes] = len(target_atom_indices)
         itp_path = Path(f"{args.output_prefix}_{moleculetypes}.itp")
+        outputs.append(str(itp_path))
         itp_path.parent.mkdir(parents=True, exist_ok=True)
         with itp_path.open("w") as f:
             f.write(f"#ifdef {const}\n")
@@ -94,6 +125,15 @@ def run(args):
             LOGGER.info(f"{itp_path} inserted")
             pad_count += 1
 
-    # update
+    if not restrained:
+        raise ValueError(f"No atoms selected for restraints: {args.selection}")
+
     with open(args.topology, "w") as f:
         f.writelines(lines)
+    return {
+        "outputs": [*outputs, str(args.topology)],
+        "define": const,
+        "force_constant_define": force_const,
+        "restrained_atoms_per_moleculetype": restrained,
+        "unselectable_moleculetypes": parser.external_moleculetypes,
+    }

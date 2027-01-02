@@ -46,7 +46,13 @@ def configure_gaussian_input(
             int(fields[1])
         except ValueError:
             continue
+        # A numeric title looks the same but is followed by a blank line.
+        if index + 1 < len(lines) and not lines[index + 1].strip():
+            continue
         lines[index] = f"{charge} {multiplicity}\n"
+        # Gaussian reads a blank title as the end of the title section.
+        if index >= 2 and not lines[index - 2].strip():
+            lines[index - 2] = "mdtbx\n"
         break
     else:
         raise ValueError(f"Charge and multiplicity line not found in {input_path}")

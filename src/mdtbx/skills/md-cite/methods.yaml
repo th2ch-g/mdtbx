@@ -1,0 +1,248 @@
+# Methods and the publications they need. Every condition under `when` must
+# hold; a pattern is a case-insensitive regular expression.
+#   mdp       parameter stored in the TPR: pattern for the whole value
+#   input     text found in a tleap, topology, or PLUMED input
+#   residues  a residue name present in the system
+#   ions      an ion label including its signed charge
+#   ligands   a residue with a matching library and parameter file
+#   system    water, lipids, or nonstandard residues are present
+#   used      an mdtbx command or a library that was used
+
+- method: GROMACS
+  cite: [ABRAHAM201519, pall2020gromacs]
+  when:
+    mdp:
+      integrator: .+
+- method: V-rescale thermostat
+  cite: [bussi2007canonical]
+  when:
+    mdp:
+      tcoupl: v-rescale
+- method: C-rescale barostat
+  cite: [bernetti2020pressure]
+  when:
+    mdp:
+      pcoupl: c-rescale
+- method: Parrinello-Rahman barostat
+  cite: [parrinello1981]
+  when:
+    mdp:
+      pcoupl: parrinello-rahman
+- method: Particle mesh Ewald
+  cite: [essmann1995pme]
+  when:
+    mdp:
+      coulombtype: pme.*
+- method: LINCS constraints
+  cite: [hess1997lincs, hess2008plincs]
+  when:
+    mdp:
+      constraint-algorithm: lincs
+    system: bond_constraints
+- method: SETTLE for rigid water
+  cite: [miyamoto1992settle]
+  when:
+    system: settles
+- method: Accelerated weight histogram
+  cite: [lindahl2014awh]
+  when:
+    mdp:
+      awh: "true"
+
+- method: ff14SB protein force field
+  cite: [maier2015ff14sb]
+  when:
+    input: '\bff14SB\b'
+    system: protein
+- method: Phosphorylated amino acids (phosaa14SB or phosaa19SB)
+  cite: [raguette2024phosaa]
+  when:
+    input: '\b(?:leaprc|frcmod)\.phosaa(?:14|19)SB\b'
+    residues: "SEP|S1P|TPO|T1P|PTR|Y1P|H[12][DE]"
+- method: TIP3P water
+  cite: [jorgensen1983comparison]
+  when:
+    input: 'leaprc\.water\.tip3p(?![\w-])|\btip3p\.itp'
+    system: water
+- method: OPC water
+  cite: [izadi2014opc]
+  when:
+    input: leaprc\.water\.opc\b|\bopc\.itp
+    system: water
+- method: Joung-Cheatham monovalent ions
+  cite: [joung2008ions]
+  when:
+    input: 'ionsjc_|leaprc\.water\.(tip3p|spce|tip4pew)(?![\w-])'
+    ions: '(?:Li|Na|K|Rb|Cs)\+?\(\+1\)|(?:F|Cl|Br|I)-?\(-1\)'
+- method: OPC monovalent ions
+  cite: [sengupta2021monovalent]
+  when:
+    input: '\b(?:frcmod\.ionslm_126_opc|leaprc\.water\.opc)\b'
+    ions: '(?:Li|Na|K|Rb|Cs|Tl|Cu|Ag)\+?\(\+1\)|(?:F|Cl|Br|I)-?\(-1\)'
+- method: GAFF/GAFF2 small-molecule force field
+  cite: [Wang2004]
+  when:
+    input: '\bleaprc\.gaff2?\b'
+    ligands: ".+"
+    used: gen_am1bcc|gen_resp
+- method: Lipid21 force field
+  cite: [dickson2022lipid21]
+  when:
+    input: lipid21
+    system: lipids
+- method: GLYCAM06 carbohydrate force field
+  cite: [kirschner2008glycam06]
+  when:
+    input: "GLYCAM_06"
+    residues: "[0-9P-Z][A-Za-z][ABDU]|ROH|NLN|OLS|OLT"
+- method: AmberTools
+  cite: [case2023ambertools]
+  when:
+    input: leaprc\.
+
+- method: System building with tleap
+  cite: [case2023ambertools]
+  when:
+    used: build_solution|tleap|sander|cpptraj
+- method: Packmol
+  cite: [martinez2009packmol]
+  when:
+    used: build_solution|packmol|packmol-memgen
+- method: Packmol-Memgen
+  cite: [schott2019packmol]
+  when:
+    used: packmol-memgen
+- method: ParmEd topology conversion
+  cite: [shirts2017lessons]
+  when:
+    used: amb2gro|parmed
+- method: ACPYPE topology conversion
+  cite: [sousadasilva2012acpype]
+  when:
+    used: acpype
+- method: AM1-BCC charges
+  cite: [jakalian2000am1bcc, jakalian2002am1bcc, wang2006antechamber]
+  when:
+    used: gen_am1bcc|gen_modres_am1bcc
+- method: RESP charges
+  cite: [bayly1993resp, wang2006antechamber]
+  when:
+    used: gen_resp|gen_modres_resp
+- method: Gaussian 16
+  cite: [g16]
+  when:
+    used: gaussian|g16
+- method: PySCF electrostatic potential
+  cite: [sun2020pyscf]
+  when:
+    used: pyscf
+- method: geomeTRIC geometry optimization
+  cite: [wang2016geometric]
+  when:
+    used: geometric
+- method: 3D-RISM solvent placement
+  cite: [luchko2010rism, sindhikara2012placevent]
+  when:
+    used: place_solvent|rism3d.*
+- method: PyMOL
+  cite: [pymol]
+  when:
+    used: addace|addnme|mutate|pymol
+- method: Open Babel
+  cite: [oboyle2011openbabel]
+  when:
+    used: obabel|openbabel
+- method: MolProbity validation
+  cite: [williams2018molprobity]
+  when:
+    used: molprobity
+- method: AlphaFold 2
+  cite: [jumper2021highly]
+  when:
+    used: alphafold2?|colabfold.*
+- method: ColabFold
+  cite: [mirdita2022colabfold]
+  when:
+    used: colabfold.*
+- method: AlphaFold 3
+  cite: [abramson2024accurate]
+  when:
+    used: alphafold3
+- method: Boltz-1
+  cite: [wohlwend2024boltz1]
+  when:
+    used: boltz-?1
+- method: Boltz-2
+  cite: [passaro2025boltz2]
+  when:
+    used: boltz-?2
+
+- method: Multistate Bennett acceptance ratio
+  cite: [shirts2008mbar]
+  when:
+    used: mbar|pymbar
+- method: Bennett acceptance ratio
+  cite: [bennett1976bar]
+  when:
+    used: analyze_fep|analyze_fep_rest|analyze_abfe|bar
+- method: Boresch restraints
+  cite: [boresch2003absolute]
+  when:
+    used: setup_abfe|run_abfe|analyze_abfe
+- method: pmx hybrid topologies
+  cite: [gapsys2015pmx, gapsys2020large]
+  when:
+    used: pmx_ligand_hybrid|pmx
+- method: REST2 solute scaling
+  cite: [wang2011rest2, bussi2014hrex]
+  when:
+    used: setup_fep_rest|analyze_fep_rest|partial_tempering
+- method: Temperature replica exchange
+  cite: [sugita1999remd]
+  when:
+    used: gen_temperatures|t-?remd
+- method: Temperature-ladder generator
+  cite: [patriksson2008temperature]
+  when:
+    used: gen_temperatures
+- method: Umbrella sampling
+  cite: [torrie1977umbrella]
+  when:
+    used: umbrella|reus
+- method: WHAM
+  cite: [kumar1992wham, hub2010gwham]
+  when:
+    used: wham
+- method: Metadynamics
+  cite: [laio2002escaping]
+  when:
+    input: \bMETAD\b
+- method: PaCS-MD
+  cite: [harada2013parallel, Ikizawa2024]
+  when:
+    used: pacs.*
+- method: PLUMED
+  cite: [tribello2014plumed2, bonomi2019plumed]
+  when:
+    used: plumed|setup_fep_rest|partial_tempering
+
+- method: MDTraj
+  cite: [McGibbon2015MDTraj]
+  when:
+    used: mdtraj|gen_distres|setup_abfe
+- method: MDAnalysis
+  cite: [michaudagrawal2011mdanalysis]
+  when:
+    used: mdanalysis
+- method: tICA
+  cite: [perezhernandez2013tica, schwantes2013tica]
+  when:
+    used: tica
+- method: Markov state models
+  cite: [prinz2011msm, chodera2014markov]
+  when:
+    used: msm
+- method: Deeptime
+  cite: [hoffmann2021deeptime]
+  when:
+    used: deeptime|tica|msm

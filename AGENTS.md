@@ -15,33 +15,22 @@ Force fields: ff14SB, TIP3P, GAFF2, Lipid21, GLYCAM06-j
 
 ## Design principles
 
-Keep every subcommand small and focused on **one function**. Build complex
-workflows by combining multiple subcommands.
+`mdtbx` is used by coding agents. The skills in `src/mdtbx/skills/` are the entry
+point and say how a study is done; the commands do the parts where a mistake is
+easy to make and hard to notice.
 
-```bash
-# Good: combine small subcommands to build a pipeline
-pixi run mdtbx addh -s protein.pdb -o protein_h
-pixi run mdtbx gen_am1bcc -s ligand.mol2 -r LIG -o ligparam
-pixi run mdtbx build_solution -i complex.pdb --ligparam ligparam/LIG.frcmod:ligparam/LIG.lib
-pixi run mdtbx fit -f md.xtc -p topol.gro -o fitted.xtc
-pixi run mdtbx rmsd -t fitted.xtc -p topol.gro -o rmsd.npy
-```
+- Add a command only when an agent cannot do the work reliably with GROMACS,
+  MDTraj, or another library in the environment. Keep it to **one function**.
+- Put instructions, checks, and stop conditions in a skill, not in a script that
+  only calls commands in order.
+- Never hide a difference between the request and the result: no silent
+  fallback, no automatic tolerance, no unexplained `-maxwarn`.
+- `run()` returns a dictionary with outputs and units for `--json`. Raise
+  `ValueError` or `FileNotFoundError` for bad input (exit code 2); a failed
+  external program ends with 3.
 
-Before adding a subcommand, first consider whether the feature can be built by
-combining existing commands.
-
-## MD workflow examples
-
-Before preparing or analyzing an MD calculation, read `example/README.md` and
-start from a **Ready** script under `example/workflows/`. Copy the script into
-the calculation directory, edit only its configuration block, run `--check`,
-and inspect every generated input.
-
-Use `mdtbx` for system preparation and analysis. Use an explicit
-installer-provided GROMACS path for production `mdrun`; never use the pixi
-GROMACS for production GPU or PLUMED runs. Generate and validate scheduler
-scripts without submitting them. Actual submission requires explicit user
-approval.
+When you run a calculation rather than change the code, start with
+`mdtbx skill md-plan`.
 
 ## Development commands
 
@@ -65,7 +54,7 @@ pixi run ruff-lint         # Lint only
 pre-commit run --all-files # Run all pre-commit hooks
 
 # Update
-pixi run update            # Run git pull and pixi install
+pixi run update            # Run git pull and pixi install --all
 
 # Configure PyMOL
 pixi run pymolrc           # Generate ~/.pymolrc
@@ -89,9 +78,10 @@ src/
     logger.py    # Logger factory
     utils/       # General utilities, shared libraries, and utility commands
     build/       # System-building commands
-    trajectory/  # Trajectory commands
-    analysis/    # Free-energy, tICA, clustering, and MSM commands
-    cv/          # Collective-variable commands
+    trajectory/  # PaCS-MD trajectories and mdrun tuning
+    analysis/    # Free-energy commands
+    cv/          # Principal-component analysis
+    skills/      # Skills for coding agents, with templates and check scripts
 
 tests/
   conftest.py         # Shared fixtures and PyMOL mocks
@@ -103,7 +93,7 @@ tests/
   test_cv/            # Tests for src/mdtbx/cv/
   test_cli.py         # CLI registration tests for all subcommands
   test_docs.py        # Documentation consistency tests
-  test_examples/      # Tests for example/ scripts and notebooks
+  test_skills/        # Tests for skill content, scripts, and example code
   test_package.py     # Packaging and import-side-effect tests
   test_pymol_plugins/ # Tests for pymol-plugins/
 
@@ -111,8 +101,7 @@ pymol-plugins/
   pymol_plugins/ # PyMOL plugins such as builders, visualizers, selectors, and AI commands
 
 docs/            # Bilingual Sphinx documentation (English canonical, Japanese via gettext)
-example/         # Catalog plus copy-ready and specialized workflow examples
-install_scripts/ # Manual installation scripts for GROMACS, PLUMED, and related tools
+install_scripts/ # Builds of GROMACS, PLUMED, and related tools (used by md-install)
 ```
 
 ### Subcommand pattern
@@ -142,10 +131,10 @@ Import shared helpers and parsers through `..utils`:
 ```python
 from ..utils.atom_selection_parser import AtomSelector
 from ..utils.parse_top import GromacsTopologyParser
-from ..utils.proc import run_cmd                 # Run subprocesses and log success
-from ..utils.tleap import run_tleap              # Write tleap.in, run tleap, and clean up
-from ..utils.gmx import gmx_index_args, to_gmx_index, gmx_tempfile
-from ..utils.pymol_session import pymol_session  # Reinitialize PyMOL and load a structure
+from ..utils.proc import run_cmd
+from ..utils.tleap import run_tleap
+from ..utils.gmx import gmx_index_args, gmx_tempfile
+from ..utils.pymol_session import pymol_session
 from ..utils.common_args import add_topology_arg, add_trajectory_arg, add_output_arg
 ```
 
@@ -185,6 +174,6 @@ mdtbx opt_perf --mdrun-command "$TOOLS/gromacs/2025.1/gromacs-2025.1/bin/gmx mdr
 ## Environment management
 
 - Package management: `pixi` with both conda and pip dependencies
-- Python version: fixed at 3.10
+- Python version: resolved by Pixi per environment and platform
 - Reproducibility: maintained through `pixi.lock`
 - Container support: build with `Dockerfile`

@@ -7,6 +7,8 @@ from pathlib import Path
 from ..logger import generate_logger
 from .fep import render_fep_mdp, temperature_mdp_overrides
 from .proc import run_cmd
+from .gmx import grompp_log
+from .gmx_log import verify_mdrun
 
 LOGGER = generate_logger(__name__)
 _GPU_DYNAMICAL_INTEGRATORS = {"bd", "md", "md-vv", "md-vv-avek", "sd"}
@@ -31,6 +33,9 @@ def add_subcmd(subparsers):
         help="Override ref_t and gen_temp in each stage [K]",
     )
     parser.add_argument("--gmx", default="gmx_mpi")
+    parser.add_argument(
+        "--ntmpi", type=int, help="Thread-MPI ranks; needed by a gmx without MPI"
+    )
     parser.add_argument("--ntomp", type=int, default=1)
     parser.add_argument("--maxwarn", type=int, default=0)
     parser.add_argument("--gpu-offload", action="store_true")
@@ -77,6 +82,8 @@ def _gpu_options(enabled, integrator):
 def run(args):
     if args.ntomp <= 0:
         raise ValueError("--ntomp must be positive")
+    if args.ntmpi is not None and args.ntmpi <= 0:
+        raise ValueError("--ntmpi must be positive")
     if args.maxwarn < 0:
         raise ValueError("--maxwarn must be non-negative")
     topology = _existing(args.topology, "Topology")
@@ -144,7 +151,8 @@ def run(args):
             grompp.extend(["-t", str(current_checkpoint)])
         if index is not None:
             grompp.extend(["-n", str(index)])
-        run_cmd(grompp, cwd=topology.parent)
+        with grompp_log(tpr) as capture:
+            run_cmd(grompp, cwd=topology.parent, **capture)
 
         mdrun = [
             args.gmx,
@@ -155,19 +163,29 @@ def run(args):
             "stage",
             "-ntomp",
             str(args.ntomp),
+            *(["-ntmpi", str(args.ntmpi)] if args.ntmpi is not None else []),
             *_gpu_options(args.gpu_offload, integrator),
         ]
-        run_cmd(mdrun, cwd=stage_dir)
+        stderr = stage_dir / "stage.mdrun.log"
+        with stderr.open("w") as stream:
+            run_cmd(mdrun, cwd=stage_dir, stderr=stream)
+        diagnostics = verify_mdrun(stage_dir / "stage.log", stderr=stderr)
         current_structure = stage_dir / "stage.gro"
         if not current_structure.is_file():
             raise FileNotFoundError(
                 f"Equilibration output not found: {current_structure}"
             )
         current_checkpoint = stage_dir / "stage.cpt"
+        if (
+            integrator in _GPU_DYNAMICAL_INTEGRATORS
+            and not current_checkpoint.is_file()
+        ):
+            raise RuntimeError(f"Missing checkpoint: {current_checkpoint}")
         stages.append(
             {
                 "index": number,
                 "name": stage_name,
+                **diagnostics,
                 "source_mdp": str(source_mdp),
                 "structure": str(current_structure),
                 "checkpoint": str(current_checkpoint)
@@ -193,3 +211,4 @@ def run(args):
         json.dumps(manifest, indent=2) + "\n"
     )
     LOGGER.info("Completed %d equilibration stages in %s", len(stages), outdir)
+    return manifest

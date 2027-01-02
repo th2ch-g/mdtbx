@@ -1,50 +1,47 @@
-#!/bin/bash
-set -eux
-
-thread=12
+#!/usr/bin/env bash
+NAME="GROMACS with PLUMED"
 VERSION="2022.5"
-PREFIX="$PWD/gromacs-${VERSION}/"
+SHA256="083cc3c424bb93ffe86c12f952e3e5b4e6c9f6520de5338761f24b75e018c223" # pragma: allowlist secret
+SUMMARY="GROMACS patched with PLUMED, for REST2, FEP/REST, and biased sampling."
+# shellcheck source=install_scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# shellcheck source=install_scripts/gromacs_common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/gromacs_common.sh"
 
-PLUMED_VERSION="2.10.0"
+EXTRA_HELP+="
 
-source /home/apps/Modules/init/bash
-module purge
-module load gcc/13.3.0 cuda/12.9 cmake/3.31.6 openmpi/5.0.7
-module load $TOOLS/plumed-${PLUMED_VERSION}/build/lib/plumed/modulefile
+Put the plumed executable (plumed.sh) on PATH, or load its modulefile with
+--module. The PLUMED release must provide a patch for exactly this version."
 
-# export LD_LIBRARY_PATH=$TOOLS/plumed-2.10.0/build/lib:$LD_LIBRARY_PATH
-# export PATH=$TOOLS/plumed-2.10.0/build/bin:$PATH
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+HREX_CHECK="$repo/src/mdtbx/skills/md-install/scripts/check_hrex.sh"
+[[ -f "$HREX_CHECK" ]] || HREX_CHECK="$repo/check_hrex.sh"
 
-URL="https://ftp.gromacs.org/gromacs/gromacs-${VERSION}.tar.gz"
-wget $URL
-tar -zxvf gromacs-${VERSION}.tar.gz
-rm -f gromacs-${VERSION}.tar.gz
-cd gromacs-${VERSION}
-# echo 4 | plumed patch -p # select 4: gromacs-2025.0
-# echo 3 | plumed patch -p # select 3: gromacs-2024.3
-echo 1 | plumed patch -p # select 1: gromacs-2022.5
-mkdir build
-cd build
+verify_build() {
+    reports "-plumed" "$1" mdrun -h
+    check_step "Equal Hamiltonians in HREX" bash "$HREX_CHECK" "$1"
+}
 
-# see compiling option in https://manual.gromacs.org/current/install-guide/index.html
-
-cmake .. \
+parse_arguments "$@"
+begin
+need mpicc mpic++ plumed
+engine="gromacs-$VERSION"
+engines="$(plumed patch -l 2>&1 | grep -oE 'gromacs-[0-9.]+' | sort -u | paste -sd ' ' -)"
+[[ " $engines " == *" $engine "* ]] ||
+    fail "PLUMED $(plumed info --version) has no patch for $engine, only: $engines"
+gromacs_fetch
+apply_patch() (cd "$SOURCE" && plumed patch -p -e "$engine")
+step "Apply PLUMED patch" apply_patch
+CHECKS+=("plumed: $(plumed info --long-version) $(command -v plumed)")
+# The CUDA defaults of 2022.5 miss the newest GPUs.
+targets=()
+[[ "$GPU" != CUDA ]] || targets=("-DGMX_CUDA_TARGET_SM=70;80;86;89;90;100;120")
+# The patch adds -plumed to the help text that this test compares.
+export GTEST_FILTER="-MdrunTest.WritesHelp"
+gromacs_build "$([[ "$DOUBLE" == ON ]] && echo gmx_mpi_d || echo gmx_mpi)" \
     -DGMX_MPI=ON \
-    -DGMX_OPENMP=ON \
-    -DGMX_GPU=CUDA \
-    -DGMX_DOUBLE=OFF \
     -DGMX_THREAD_MPI=OFF \
-    -DCMAKE_INSTALL_PREFIX=$PREFIX \
-    -DGMX_CUDA_TARGET_SM="70;80;86;89;90;100;120" \
-    -DGMX_FFT_LIBRARY=fftw3 \
     -DGMX_BUILD_OWN_FFTW=ON \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DGMX_USE_PLUMED=ON \
     -DCMAKE_C_COMPILER=mpicc \
-    -DCMAKE_CXX_COMPILER=mpic++
-
-make -j $thread
-# make check -j $thread
-make install -j $thread
-
-echo "done"
+    -DCMAKE_CXX_COMPILER=mpic++ \
+    "${targets[@]}"

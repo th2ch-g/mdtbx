@@ -2,71 +2,6 @@ import types
 from pathlib import Path
 
 
-def test_make_default_index_uses_argv_and_stdin(monkeypatch):
-    from mdtbx.build import add_ndx
-
-    captured = {}
-
-    def fake_run_cmd(command, **kwargs):
-        captured["command"] = command
-        captured["input"] = kwargs["input"]
-
-    monkeypatch.setattr(add_ndx, "run_cmd", fake_run_cmd)
-    args = types.SimpleNamespace(
-        gro="structure with spaces.gro",
-        output="index with spaces.ndx",
-    )
-
-    add_ndx.make_default_index(args)
-
-    assert captured["command"] == [
-        "gmx",
-        "make_ndx",
-        "-f",
-        "structure with spaces.gro",
-        "-o",
-        "index with spaces.ndx",
-    ]
-    assert captured["input"] == "q\n"
-
-
-def test_centering_gro_uses_unique_topology_and_argv(tmp_path, monkeypatch):
-    from mdtbx.build import centering_gro
-
-    calls = []
-
-    def fake_run_cmd(command, **kwargs):
-        calls.append((command, kwargs.get("input")))
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(centering_gro, "run_cmd", fake_run_cmd)
-    args = types.SimpleNamespace(
-        gmx="gmx_mpi",
-        structure="structure with spaces.gro",
-        topology="topology with spaces.top",
-        index="index with spaces.ndx",
-        output="centered structure.gro",
-        centering_selection="Protein",
-        no_editconf=False,
-    )
-
-    centering_gro.run(args)
-
-    assert [command[1] for command, _input in calls] == [
-        "grompp",
-        "trjconv",
-        "editconf",
-    ]
-    assert calls[1][1] == "Protein\nSystem\n"
-    temporary_topology = Path(calls[0][0][calls[0][0].index("-o") + 1])
-    centered_path = Path(calls[1][0][calls[1][0].index("-o") + 1])
-    assert centered_path != Path(args.output)
-    assert calls[2][0][calls[2][0].index("-f") + 1] == str(centered_path)
-    assert calls[2][0][calls[2][0].index("-o") + 1] == args.output
-    assert not temporary_topology.exists()
-    assert not centered_path.exists()
-
-
 def test_amb2gro_parmed_preserves_paths_as_single_arguments(tmp_path, monkeypatch):
     from mdtbx.build import amb2gro
 
@@ -142,6 +77,7 @@ def test_gen_am1bcc_reuses_tleap_helper(tmp_path, monkeypatch):
         "run_tleap",
         lambda input_text, **_kwargs: tleap_inputs.append(input_text),
     )
+    monkeypatch.setattr(gen_am1bcc, "normalize_mol2_charges", lambda *_args: 0.0)
     args = types.SimpleNamespace(
         structure="ligand with spaces.mol",
         resname="LIG",
@@ -154,6 +90,7 @@ def test_gen_am1bcc_reuses_tleap_helper(tmp_path, monkeypatch):
 
     assert all(isinstance(command, list) for command in commands)
     assert commands[0][commands[0].index("-fi") + 1] == "mdl"
+    assert commands[0][commands[0].index("-at") + 1] == "gaff2"
     assert commands[0][commands[0].index("-i") + 1].endswith("ligand with spaces.mol")
     assert len(tleap_inputs) == 1
     assert "saveoff LIG " in tleap_inputs[0]

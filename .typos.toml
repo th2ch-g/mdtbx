@@ -11,6 +11,7 @@ fo = "fo"
 ba = "ba"
 # Amino-acid, topology, electrostatics, and sampler identifiers
 AGS = "AGS"
+OLT = "OLT"
 SER = "SER"
 THR = "THR"
 DUM = "DUM"

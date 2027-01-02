@@ -11,7 +11,11 @@ from ..utils.common_args import (
     add_topology_arg,
     add_trajectory_arg,
 )
-from ..utils.gmx import gmx_index_args
+from ..utils.gmx import (
+    gmx_index_args,
+    gmx_groups as _gmx_groups,
+    gmx_group as _gmx_group,
+)
 from ..utils.mdtraj import select_atom_indices
 from ..utils.numpy_io import save_npy, save_npz
 from ..utils.paths import ensure_output_parent
@@ -34,6 +38,21 @@ def _per_atom_metadata(topology, atom_indices):
     return atom_names, residue_ids, residue_names, chain_ids
 
 
+def _corresponding_atoms(trj, ref, selection, reference, group):
+    label = f"selection_{group}"
+    atoms = select_atom_indices(trj, selection, label=f"{label}_trj")
+    other = select_atom_indices(ref, reference, label=f"{label}_ref")
+    if atoms.size != other.size or any(
+        trj.atom(i).name != ref.atom(j).name
+        or (group == "cal" and trj.atom(i).residue.name != ref.atom(j).residue.name)
+        for i, j in zip(atoms, other)
+    ):
+        raise ValueError(
+            f"{label}_trj and {label}_ref must select matching atoms in the same order"
+        )
+    return atoms, other
+
+
 def _save_pca_npz(
     output_npz,
     pc,
@@ -42,12 +61,10 @@ def _save_pca_npz(
     explained_variance_ratio,
     mean_xyz,
     atom_indices,
-    topology,
+    metadata,
     args,
 ):
-    atom_names, residue_ids, residue_names, chain_ids = _per_atom_metadata(
-        topology, atom_indices
-    )
+    atom_names, residue_ids, residue_names, chain_ids = metadata
     output_path = save_npz(
         output_npz,
         scores=pc,
@@ -64,17 +81,22 @@ def _save_pca_npz(
         unit_scale_to_angstrom=10.0,
         topology_path=args.topology,
         trajectory_path=args.trajectory,
-        reference_path=args.reference,
+        reference_path=args.topology if args.gmx else args.reference,
         selection_cal_trj=args.selection_cal_trj,
-        selection_cal_ref=args.selection_cal_ref,
+        selection_cal_ref=args.selection_cal_trj
+        if args.gmx
+        else args.selection_cal_ref,
         selection_fit_trj=args.selection_fit_trj,
-        selection_fit_ref=args.selection_fit_ref,
+        selection_fit_ref=args.selection_fit_trj
+        if args.gmx
+        else args.selection_fit_ref,
     )
     LOGGER.info(f"Saved PCA metadata to {output_path}")
+    return output_path
 
 
 def _save_pca_metadata(output_npz, pc, pca_model, trj, atom_indices_cal, args):
-    _save_pca_npz(
+    return _save_pca_npz(
         output_npz,
         pc,
         pca_model.components_.reshape(pca_model.n_components_, -1, 3),
@@ -82,29 +104,36 @@ def _save_pca_metadata(output_npz, pc, pca_model, trj, atom_indices_cal, args):
         pca_model.explained_variance_ratio_,
         pca_model.mean_.reshape(-1, 3),
         atom_indices_cal,
-        trj.top,
+        _per_atom_metadata(trj.top, atom_indices_cal),
         args,
     )
 
 
-def _extract_values_from_xvg(path, n_values):
-    values = np.atleast_2d(np.loadtxt(path))
-    values = values[:, -1]
-    if values.shape[0] < n_values:
-        raise ValueError(f"Not enough values in {path}: expected {n_values}")
-    return values[:n_values]
-
-
 def _load_gmx_projections(path, n_components):
+    """Read the time-score blocks that gmx anaeig writes one after another."""
     values = np.loadtxt(path, ndmin=2)
-    if values.shape[1] == n_components + 1:
-        return values[:, 1:]
-    if values.shape[1] != n_components:
-        raise ValueError(
-            f"Unexpected projection columns in {path}: "
-            f"expected {n_components} scores with an optional time column"
+    if values.shape[1] != 2 or len(values) % n_components:
+        raise ValueError(f"Expected {n_components} time-score blocks in {path}")
+    blocks = values.reshape(n_components, -1, 2)
+    if not np.array_equal(blocks[:, :, 0], np.tile(blocks[0, :, 0], (n_components, 1))):
+        raise ValueError(f"Projection blocks in {path} have different times")
+    return blocks[:, :, 1].T
+
+
+def _source_metadata(path, indices):
+    if Path(path).suffix.lower() == ".tpr":
+        import MDAnalysis
+
+        atoms = MDAnalysis.Universe(path).atoms[indices]
+        return (
+            atoms.names.astype(str),
+            atoms.resids,
+            atoms.resnames.astype(str),
+            atoms.segindices,
         )
-    return values
+    import mdtraj as md
+
+    return _per_atom_metadata(md.load_topology(path), indices)
 
 
 def _save_gmx_pca_metadata(
@@ -113,13 +142,17 @@ def _save_gmx_pca_metadata(
     average_structure_path,
     eigenvector_path,
     eigenvalue_path,
+    atom_indices,
     args,
 ):
     import mdtraj as md
 
     average_trj = md.load(average_structure_path)
     eigenvec_trj = md.load(eigenvector_path, top=average_structure_path)
-    eigenvalues = _extract_values_from_xvg(eigenvalue_path, args.n_components)
+    all_eigenvalues = np.loadtxt(eigenvalue_path, ndmin=2)[:, -1]
+    eigenvalues = all_eigenvalues[: args.n_components]
+    if len(eigenvalues) < args.n_components:
+        raise ValueError(f"Not enough eigenvalues in {eigenvalue_path}")
 
     time = getattr(eigenvec_trj, "time", None)
     if time is None or len(time) == 0:
@@ -133,14 +166,15 @@ def _save_gmx_pca_metadata(
     if components.shape[0] < args.n_components:
         raise ValueError("Not enough eigenvector frames in eigenvec.trr")
 
-    atom_indices = np.arange(average_trj.n_atoms)
-    eigenvalue_sum = eigenvalues.sum()
+    if len(atom_indices) != average_trj.n_atoms:
+        raise ValueError("GROMACS average and index group sizes differ")
+    eigenvalue_sum = all_eigenvalues.sum()
     if np.isclose(eigenvalue_sum, 0.0):
         explained_variance_ratio = np.zeros_like(eigenvalues)
     else:
         explained_variance_ratio = eigenvalues / eigenvalue_sum
 
-    _save_pca_npz(
+    return _save_pca_npz(
         output_npz,
         pc,
         components,
@@ -148,7 +182,7 @@ def _save_gmx_pca_metadata(
         explained_variance_ratio,
         average_trj.xyz[0],
         atom_indices,
-        average_trj.top,
+        _source_metadata(args.topology, atom_indices),
         args,
     )
 
@@ -169,29 +203,27 @@ def add_subcmd(subparsers):
         "-r",
         "--reference",
         type=str,
-        required=True,
-        help="Reference structure file (.gro, .pdb)",
+        help="Reference structure (.gro, .pdb), required for MDTraj only",
     )
     parser.add_argument(
         "-sct",
         "--selection_cal_trj",
         type=str,
         required=True,
-        help="Selection for trajectory (MDtraj Atom selection language)",
+        help="MDTraj selection or GROMACS group name or number with --gmx",
     )
     parser.add_argument(
         "-scr",
         "--selection_cal_ref",
         type=str,
-        required=True,
-        help="Selection for reference (MDtraj Atom selection language)",
+        help="Reference atoms corresponding to --selection_cal_trj, in the same order (MDTraj)",
     )
     parser.add_argument(
         "-sft",
         "--selection_fit_trj",
         type=str,
         required=True,
-        help="Selection for trajectory (MDtraj Atom selection language)",
+        help="MDTraj selection or GROMACS group name or number with --gmx",
     )
     parser.add_argument(
         "-sfr",
@@ -229,14 +261,13 @@ def add_subcmd(subparsers):
 def run(args):
     if args.n_components < 1:
         raise ValueError("--n_components must be positive")
-    if args.selection_fit_ref is None:
-        args.selection_fit_ref = args.selection_fit_trj
-
+    extra = []
     if args.gmx:
-        LOGGER.warning(
-            "The GROMACS backend fits to --topology; --reference, "
-            "--selection_cal_ref and --selection_fit_ref are ignored"
-        )
+        if args.reference or args.selection_cal_ref or args.selection_fit_ref:
+            LOGGER.warning(
+                "The GROMACS backend fits to --topology; --reference, "
+                "--selection_cal_ref and --selection_fit_ref are ignored"
+            )
         with tempfile.TemporaryDirectory(prefix="mdtbx-pca-", dir=".") as temp_dir:
             temp_path = Path(temp_dir)
             eigenvalue_path = temp_path / "eigenval.xvg"
@@ -245,10 +276,18 @@ def run(args):
 
             if args.output_average is not None:
                 average_structure_path = ensure_output_parent(args.output_average)
-            elif args.output_npz is not None:
-                average_structure_path = temp_path / "average.pdb"
             else:
-                average_structure_path = None
+                average_structure_path = temp_path / "average.pdb"
+            index = args.index
+            if not index:
+                index = temp_path / "groups.ndx"
+                run_cmd(
+                    ["gmx", "make_ndx", "-f", args.topology, "-o", str(index)],
+                    input="q\n",
+                )
+            groups = _gmx_groups(index)
+            fit, _ = _gmx_group(groups, args.selection_fit_trj)
+            group, indices = _gmx_group(groups, args.selection_cal_trj)
 
             cmd = [
                 "gmx",
@@ -257,7 +296,7 @@ def run(args):
                 args.topology,
                 "-f",
                 args.trajectory,
-                *gmx_index_args(args.index),
+                *gmx_index_args(index),
                 "-xvg",
                 "none",
                 "-o",
@@ -265,12 +304,13 @@ def run(args):
                 "-v",
                 str(eigenvector_path),
             ]
-            if average_structure_path is not None:
-                cmd.extend(["-av", str(average_structure_path)])
+            cmd.extend(
+                ["-av", str(average_structure_path), "-l", str(temp_path / "covar.log")]
+            )
             LOGGER.info("gmx covar started")
             run_cmd(
                 cmd,
-                input=f"{args.selection_fit_trj}\n{args.selection_cal_trj}\n",
+                input=f"{fit}\n{group}\n",
                 log="gmx covar finished",
             )
 
@@ -281,7 +321,7 @@ def run(args):
                 args.topology,
                 "-f",
                 args.trajectory,
-                *gmx_index_args(args.index),
+                *gmx_index_args(index),
                 "-v",
                 str(eigenvector_path),
                 "-proj",
@@ -298,45 +338,50 @@ def run(args):
             LOGGER.info("gmx anaeig started")
             run_cmd(
                 cmd,
-                input=f"{args.selection_fit_trj}\n{args.selection_cal_trj}\n",
+                input=f"{fit}\n{group}\n",
                 log="gmx anaeig finished",
             )
 
             pc = _load_gmx_projections(projection_path, args.n_components)
             if args.output_npz is not None:
-                _save_gmx_pca_metadata(
+                metadata = _save_gmx_pca_metadata(
                     args.output_npz,
                     pc,
                     average_structure_path,
                     eigenvector_path,
                     eigenvalue_path,
+                    indices,
                     args,
                 )
     else:
-        # mdtraj
+        if not args.reference or not args.selection_cal_ref:
+            raise ValueError("MDTraj requires --reference and --selection_cal_ref")
+        if args.selection_fit_ref is None:
+            args.selection_fit_ref = args.selection_fit_trj
         import mdtraj as md
         from sklearn.decomposition import PCA
 
         trj = md.load(args.trajectory, top=args.topology)
         ref = md.load(args.reference)[0]
-        atom_indices_fit_trj = select_atom_indices(
-            trj.topology, args.selection_fit_trj, label="selection_fit_trj"
+        atom_indices_cal, _ = _corresponding_atoms(
+            trj.topology,
+            ref.topology,
+            args.selection_cal_trj,
+            args.selection_cal_ref,
+            "cal",
         )
-        atom_indices_fit_ref = select_atom_indices(
-            ref.topology, args.selection_fit_ref, label="selection_fit_ref"
+        atom_indices_fit_trj, atom_indices_fit_ref = _corresponding_atoms(
+            trj.topology,
+            ref.topology,
+            args.selection_fit_trj,
+            args.selection_fit_ref,
+            "fit",
         )
-        if atom_indices_fit_trj.size != atom_indices_fit_ref.size:
-            raise ValueError(
-                "selection_fit_trj and selection_fit_ref must have same size"
-            )
         trj.superpose(
             ref,
             0,
             atom_indices=atom_indices_fit_trj,
             ref_atom_indices=atom_indices_fit_ref,
-        )
-        atom_indices_cal = select_atom_indices(
-            trj.topology, args.selection_cal_trj, label="selection_cal_trj"
         )
         max_components = min(trj.n_frames, atom_indices_cal.size * 3)
         if args.n_components > max_components:
@@ -348,7 +393,7 @@ def run(args):
             trj.xyz[:, atom_indices_cal, :].reshape(trj.n_frames, -1)
         )
         if args.output_npz is not None:
-            _save_pca_metadata(
+            metadata = _save_pca_metadata(
                 args.output_npz, pc, pca_model, trj, atom_indices_cal, args
             )
         if args.output_average is not None:
@@ -359,5 +404,14 @@ def run(args):
             average_path = ensure_output_parent(args.output_average)
             md.Trajectory(ave_xyz, average_trj.topology).save(average_path)
             LOGGER.info(f"Saved average structure to {average_path}")
+    if args.output_npz is not None:
+        extra.append(str(metadata))
+    if args.output_average is not None:
+        extra.append(str(Path(args.output_average).expanduser()))
     output_path = save_npy(args.output, pc)
     LOGGER.info(f"Saved to {output_path}")
+    return {
+        "outputs": [str(output_path), *extra],
+        "shape": list(pc.shape),
+        "coordinate_unit": "nm",
+    }

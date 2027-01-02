@@ -133,6 +133,32 @@ def _gaff_mol2_molecule(path):
     return molecule
 
 
+def _bond_set(molecule, order=None):
+    order = range(molecule.GetNumAtoms()) if order is None else order
+    return {
+        frozenset((order[bond.GetBeginAtomIdx()], order[bond.GetEndAtomIdx()]))
+        for bond in molecule.GetBonds()
+    }
+
+
+def _same_handedness(source, source_xyz, target_xyz, match):
+    """Compare the signed volume at every four-coordinate atom."""
+    for atom in source.GetAtoms():
+        neighbors = [neighbor.GetIdx() for neighbor in atom.GetNeighbors()]
+        if len(neighbors) != 4:
+            continue
+        volumes = [
+            np.linalg.det(xyz[indices[:3]] - xyz[indices[3]])
+            for xyz, indices in (
+                (source_xyz, neighbors),
+                (target_xyz, [match[index] for index in neighbors]),
+            )
+        ]
+        if volumes[0] * volumes[1] < 0:
+            return False
+    return True
+
+
 def _atom_order(source, parameterized):
     if source.GetNumAtoms() != parameterized.GetNumAtoms():
         raise ValueError("Parameterization changed the ligand atom count")
@@ -168,9 +194,19 @@ def _atom_order(source, parameterized):
                     matches.append(tuple(mapping))
         if not matches:
             raise ValueError("Could not map the source ligand onto the GAFF2 ligand")
-    matches = sorted(set(matches))
     source_xyz = np.asarray(source.GetConformer().GetPositions())
     target_xyz = np.asarray(parameterized.GetConformer().GetPositions())
+    target_bonds = _bond_set(parameterized)
+    matches = [
+        match
+        for match in sorted(set(matches))
+        if _bond_set(source, match) == target_bonds
+        and _same_handedness(source, source_xyz, target_xyz, match)
+    ]
+    if not matches:
+        raise ValueError(
+            "Source and GAFF2 ligands differ in connectivity or stereochemistry"
+        )
     scored = []
     for match in matches:
         delta = source_xyz - target_xyz[np.asarray(match)]
@@ -192,7 +228,12 @@ def _openfe_mapping(path, edge):
         raise ValueError(f"OpenFE edge not found: {edge}") from error
     if not isinstance(mapping, dict) or not mapping:
         raise ValueError("OpenFE atom mapping must be a non-empty mapping")
-    return entry, {int(key): int(value) for key, value in mapping.items()}
+    mapping = {int(key): int(value) for key, value in mapping.items()}
+    if any(index < 0 for pair in mapping.items() for index in pair):
+        raise ValueError("OpenFE atom mapping contains a negative index")
+    if len(set(mapping.values())) != len(mapping):
+        raise ValueError("OpenFE atom mapping is not one-to-one")
+    return entry, mapping
 
 
 def _itp_atoms(path):
@@ -238,6 +279,34 @@ def _pdb_elements(path):
     return elements
 
 
+def _mol2_names(path):
+    names = []
+    section = None
+    for line in Path(path).read_text().splitlines():
+        if line.startswith("@<TRIPOS>"):
+            section = line.strip().removeprefix("@<TRIPOS>")
+        elif section == "ATOM" and line.strip():
+            names.append(line.split()[1].upper())
+    return names
+
+
+def _validate_names(structure, topology, parameterized):
+    names = {
+        str(structure): [
+            line[12:16].strip().upper()
+            for line in Path(structure).read_text().splitlines()
+            if line.startswith(("ATOM  ", "HETATM"))
+        ],
+        str(topology): [fields[4].upper() for fields in _itp_atoms(topology)],
+    }
+    if Path(parameterized).suffix.lower() == ".mol2":
+        names[str(parameterized)] = _mol2_names(parameterized)
+    (reference, expected), *others = names.items()
+    for path, found in others:
+        if found != expected:
+            raise ValueError(f"Atom names or order differ: {reference} and {path}")
+
+
 def _validate_endpoint(structure, topology, parameterized):
     pdb_elements = _pdb_elements(structure)
     if len(pdb_elements) != parameterized.GetNumAtoms():
@@ -253,10 +322,10 @@ def _hybrid_charges(path):
     charge_a = 0.0
     charge_b = 0.0
     for fields in _itp_atoms(path):
-        if len(fields) < 8:
+        if len(fields) < 8 or len(fields) == 9:
             raise ValueError("Malformed PMX [ atoms ] entry")
         charge_a += float(fields[6])
-        charge_b += float(fields[9]) if len(fields) >= 11 else float(fields[6])
+        charge_b += float(fields[9]) if len(fields) >= 10 else float(fields[6])
     return charge_a, charge_b
 
 
@@ -274,6 +343,9 @@ def run(args):
     order_b, rmsd_b = _atom_order(source_b, parameterized_b)
     _validate_endpoint(args.structure_a, args.topology_a, parameterized_a)
     _validate_endpoint(args.structure_b, args.topology_b, parameterized_b)
+
+    _validate_names(args.structure_a, args.topology_a, args.parameterized_a)
+    _validate_names(args.structure_b, args.topology_b, args.parameterized_b)
 
     edge, mapping = _openfe_mapping(args.mapping, args.edge)
     if any(index >= len(order_a) for index in mapping):
@@ -345,3 +417,4 @@ def run(args):
     }
     (outdir / "hybrid_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Generated validated PMX hybrid topology in %s", outdir)
+    return manifest

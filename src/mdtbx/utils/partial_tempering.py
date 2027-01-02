@@ -44,11 +44,41 @@ def add_subcmd(subparsers):
     parser.set_defaults(func=run)
 
 
+def _conditional_lines(lines: list[str]) -> set[int]:
+    """Return the indices of the lines inside #ifdef or #ifndef blocks."""
+    depth = 0
+    inside = set()
+    for index, line in enumerate(lines):
+        directive = line.split(maxsplit=1)[:1]
+        if directive in (["#ifdef"], ["#ifndef"], ["#if"]):
+            depth += 1
+        elif directive == ["#endif"]:
+            depth -= 1
+        elif depth:
+            inside.add(index)
+    return inside
+
+
 def run(args):
     selector = AtomSelector(args.selection)
     parser = GromacsTopologyParser(args.topology)
 
     all_moleculetypes = parser.get_all_moleculetypes()
+    partial = [
+        name
+        for name in all_moleculetypes
+        if not parser.moleculetype_dict[name].complete
+    ]
+    if partial:
+        raise ValueError(
+            f"Atoms of {', '.join(partial)} come from an include, so a selection "
+            "cannot reach them. Preprocess the topology with gmx grompp -pp"
+        )
+    if parser.external_moleculetypes:
+        LOGGER.warning(
+            "Molecules defined in included files are not selected: %s",
+            ", ".join(parser.external_moleculetypes),
+        )
     selected_atoms: list[dict[str, str | int]] = []
 
     for moleculetype in all_moleculetypes:
@@ -61,6 +91,17 @@ def run(args):
     output_path = Path(args.output)
     with topology_path.open() as f:
         lines = f.readlines()
+
+    conditional = _conditional_lines(lines)
+    conditional_atoms = sum(
+        atom["linenumber"] in conditional for atom in selected_atoms
+    )
+    if conditional_atoms:
+        raise ValueError(
+            f"{conditional_atoms} selected atoms are inside #ifdef blocks, so the "
+            "atoms in use depend on the MDP define. Preprocess the topology with "
+            "gmx grompp -pp and use that file"
+        )
 
     updated_count = 0
     expected_updates = 0
@@ -93,3 +134,8 @@ def run(args):
         f.writelines(lines)
 
     LOGGER.info("Updated %d selected atoms in %s", updated_count, output_path)
+    return {
+        "outputs": [str(output_path)],
+        "updated_atoms": updated_count,
+        "unselectable_moleculetypes": parser.external_moleculetypes,
+    }

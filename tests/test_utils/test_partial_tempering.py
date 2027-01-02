@@ -114,3 +114,38 @@ class TestPartialTemperingRun:
 
         with pytest.raises(ValueError, match="no new atom-type updates"):
             run(args)
+
+    def test_conditional_atoms_are_rejected_only_when_selected(
+        self, sample_top_path, tmp_path
+    ):
+        from mdtbx.utils.partial_tempering import run
+
+        lines = sample_top_path.read_text().splitlines()
+        first = next(i for i, line in enumerate(lines) if " GLY " in line)
+        lines[first : first + 1] = ["#ifdef FLEXIBLE", lines[first], "#endif"]
+        topology = tmp_path / "conditional.top"
+        topology.write_text("\n".join(lines) + "\n")
+        out = tmp_path / "output.top"
+
+        run(self._make_args(topology, out, selection="resname ALA"))
+        assert "#ifdef FLEXIBLE" in out.read_text()
+        out.unlink()
+        with pytest.raises(ValueError, match="grompp -pp"):
+            run(self._make_args(topology, out, selection="resname GLY"))
+        assert not out.exists()
+
+    def test_atoms_behind_an_include_are_refused(self, tmp_path):
+        from mdtbx.utils.partial_tempering import run
+
+        (tmp_path / "tail.itp").write_text("4 O 1 ALA O 1 -0.5\n")
+        topology = tmp_path / "split.top"
+        topology.write_text(
+            "[ moleculetype ]\nProtein 3\n[ atoms ]\n"
+            "1 N 1 ALA N 1 -0.4\n2 CT 1 ALA CA 1 0.0\n"
+            '#include "tail.itp"\n[ system ]\ns\n[ molecules ]\nProtein 1\n'
+        )
+        out = tmp_path / "out.top"
+
+        with pytest.raises(ValueError, match="grompp -pp"):
+            run(self._make_args(topology, out, selection="resname ALA"))
+        assert not out.exists()

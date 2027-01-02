@@ -68,6 +68,12 @@ def cgo_arrow(
         xyz1 = cpv.sub(xyz1, diff)
         xyz2 = cpv.add(xyz2, diff)
 
+    # A head longer than the arrow would point the shaft backwards.
+    length = cpv.distance(xyz1, xyz2)
+    if hlength > length:
+        hradius *= length / hlength
+        hlength = length
+
     xyz3 = cpv.add(cpv.scale(normal, hlength), xyz2)
 
     obj = [
@@ -92,6 +98,3 @@ def cgo_arrow(
         name = cmd.get_unused_name("arrow")
 
     cmd.load_cgo(obj, name)
-
-
-cmd.extend("cgo_arrow", cgo_arrow)

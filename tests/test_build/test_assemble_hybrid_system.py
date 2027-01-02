@@ -130,3 +130,33 @@ def test_hybrid_atomtypes_precede_hybrid_when_ligand_is_first_molecule():
     assert output.index('#include "hybrid_atomtypes.itp"') < output.index(
         '#include "hybrid.itp"'
     )
+
+
+def test_unrelated_include_after_the_ligand_is_kept(tmp_path):
+    from mdtbx.build.assemble_hybrid_system import _replace_molecule_topology
+
+    (tmp_path / "posre.itp").write_text("[ position_restraints ]\n1 1 1 1 1\n")
+    (tmp_path / "water.itp").write_text("[ moleculetype ]\nSOL 2\n")
+    text = (
+        "[ moleculetype ]\nLIG 3\n[ atoms ]\n1 c 1 LIG C1 1 0 12\n"
+        '#ifdef POSRES\n#include "posre.itp"\n#endif\n'
+        '#include "water.itp"\n[ system ]\nt\n[ molecules ]\nLIG 1\nSOL 5\n'
+    )
+
+    output = _replace_molecule_topology(text, "LIG", "HYB", tmp_path)
+
+    assert '#include "water.itp"' in output
+    assert "posre.itp" not in output
+    assert "#ifdef" not in output and "#endif" not in output
+
+
+def test_hybrid_coordinates_follow_the_itp_order(tmp_path):
+    from mdtbx.build.assemble_hybrid_system import _itp_order
+
+    topology = tmp_path / "hybrid.itp"
+    topology.write_text("[ atoms ]\n1 c 1 L C1 1 0 12\n2 c 1 L C2 1 0 12\n")
+    atoms = [{"atomname": "C2"}, {"atomname": "C1"}]
+
+    ordered = _itp_order(atoms, topology)
+
+    assert [atom["atomname"] for atom in ordered] == ["C1", "C2"]

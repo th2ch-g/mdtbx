@@ -1,5 +1,9 @@
 import argparse
 import math
+from functools import partial
+
+from scipy.special import erfcx
+
 from ..logger import generate_logger
 
 LOGGER = generate_logger(__name__)
@@ -16,8 +20,6 @@ D0 = 1.1677
 D1 = 0.002976
 KB = 0.008314  # kJ/mol/K
 MAXITER = 100
-INTEGRATION_STEPS = 100  # number of steps for the numerical integration in myintegral
-SIGMA_WINDOW = 5  # integration window expressed as a multiple of sigma
 
 
 def add_subcmd(subparsers):
@@ -89,23 +91,42 @@ def calc_mu(nw, n_prot_atoms, temp, fener):
     return (A0 + A1 * temp) * nw + (B0 + B1 * temp) * n_prot_atoms - temp * fener
 
 
-def myeval(m12, s12, cc, u):
-    argument = -cc * u - (u - m12) ** 2 / (2 * s12 * s12)
-    return math.exp(argument)
+def exchange_statistics(t1, t2, *, nw, nprot, ndf, flex_ener):
+    """Return mu12, sigma12, and the exchange probability of two temperatures."""
+    mu12 = (t2 - t1) * ((A1 * nw) + (B1 * nprot) - flex_ener)
+    sig12 = math.sqrt(
+        ndf * (D1 * D1 * (t1 * t1 + t2 * t2) + 2 * D1 * D0 * (t1 + t2) + 2 * D0 * D0)
+    )
+    beta_difference = (1.0 / KB) * ((1.0 / t1) - (1.0 / t2))
+    never_rejected = 0.5 * math.erfc(mu12 / (sig12 * math.sqrt(2)))
+    # Closed form of the integral of Gaussian(u) exp(-beta_difference u) for u > 0.
+    argument = (beta_difference * sig12**2 - mu12) / (sig12 * math.sqrt(2))
+    if argument > 0:
+        accepted = 0.5 * math.exp(-(mu12**2) / (2 * sig12**2)) * float(erfcx(argument))
+    else:
+        accepted = (
+            0.5
+            * math.exp(beta_difference**2 * sig12**2 / 2 - beta_difference * mu12)
+            * math.erfc(argument)
+        )
+    return mu12, sig12, never_rejected + accepted
 
 
-def myintegral(m12, s12, cc):
-    int_val = 0.0
-    umax = m12 + SIGMA_WINDOW * s12
-    du = umax / float(INTEGRATION_STEPS)
-
-    u = 0.0
-    while u < umax:
-        di = myeval(m12, s12, cc, u + du / 2.0)
-        int_val += di
-        u += du
-
-    return du * int_val / (s12 * math.sqrt(2 * math.pi))
+def next_temperature(t1, thigh, pdes, tol, statistics):
+    """Find the temperature that exchanges with t1 at the requested probability."""
+    if statistics(t1, thigh)[2] >= pdes - tol:
+        return thigh
+    low, high = t1, thigh
+    for _ in range(MAXITER):
+        t2 = (low + high) / 2.0
+        probability = statistics(t1, t2)[2]
+        if abs(probability - pdes) <= tol:
+            return t2
+        if probability > pdes:
+            low = t2
+        else:
+            high = t2
+    raise RuntimeError(f"No temperature after {t1:.2f} K reaches Pdes within {tol}")
 
 
 def _print_summary(args, npp, nh, nc, vc, ndf, flex_ener):
@@ -190,7 +211,6 @@ def run(args):
     if args.tol <= 0:
         raise ValueError("Tolerance must be positive")
     if args.alg != 0:
-        # LOGGER.warning("Only NPT (Alg=0) is fully supported as per original implementation.")
         raise ValueError("Can not do constant volume yet!")
 
     # Calculate derived variables
@@ -234,66 +254,19 @@ def run(args):
     mu_list.append(calc_mu(args.nw, nprot, args.tlow, flex_ener))
     sigma_list.append(math.sqrt(ndf) * (D0 + D1 * args.tlow))
 
+    statistics = partial(
+        exchange_statistics, nw=args.nw, nprot=nprot, ndf=ndf, flex_ener=flex_ener
+    )
     while t_list[-1] < args.thigh:
         t1 = t_list[-1]
-        t2 = t1 + 1.0
-        if t2 >= args.thigh:
-            t2 = args.thigh
-
-        low = t1
-        high = args.thigh
-
-        iter_count = 0
-        piter = 0.0
-        forward = True
-
-        while (abs(args.pdes - piter) > args.tol) and (iter_count < MAXITER):
-            iter_count += 1
-            mu12 = (t2 - t1) * ((A1 * args.nw) + (B1 * nprot) - flex_ener)
-
-            cc = (1.0 / KB) * ((1.0 / t1) - (1.0 / t2))
-
-            var = ndf * (
-                D1 * D1 * (t1 * t1 + t2 * t2) + 2 * D1 * D0 * (t1 + t2) + 2 * D0 * D0
-            )
-            sig12 = math.sqrt(var)
-
-            if sig12 == 0:
-                raise ValueError("Sigma = 0")
-
-            # I1
-            erfarg1 = mu12 / (sig12 * math.sqrt(2))
-            i1 = 0.5 * math.erfc(erfarg1)
-
-            # I2
-            i2 = myintegral(mu12, sig12, cc)
-            piter = i1 + i2
-
-            if piter > args.pdes:
-                if forward:
-                    t2 = t2 + 1.0
-                else:
-                    low = t2
-                    t2 = low + ((high - low) / 2.0)
-
-                if t2 >= args.thigh:
-                    t2 = args.thigh
-            elif piter < args.pdes:
-                if forward:
-                    forward = False
-                    low = t2 - 1.0
-                high = t2
-                t2 = low + ((high - low) / 2.0)
-
-        # Store results for this interval
-        p_list.append(piter)
+        t2 = next_temperature(t1, args.thigh, args.pdes, args.tol, statistics)
+        mu12, sig12, probability = statistics(t1, t2)
+        p_list.append(probability)
         mm_list.append(mu12)
         ss_list.append(sig12)
-
         t_list.append(t2)
-
-        # Values for new temperature
         mu_list.append(calc_mu(args.nw, nprot, t2, flex_ener))
         sigma_list.append(math.sqrt(ndf) * (D0 + D1 * t2))
 
     _print_table(args, t_list, mu_list, sigma_list, mm_list, ss_list, p_list)
+    return {"temperatures_k": t_list, "exchange_probabilities": p_list}

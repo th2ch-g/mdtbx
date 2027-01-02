@@ -29,6 +29,12 @@ def _manifest(tmp_path):
         "long_range_method": "LJ-PME",
         "legs": legs,
     }
+    from mdtbx.utils.abfe import cycle_fingerprint
+
+    for name in legs:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "fep_manifest.json").write_text(json.dumps({"run_id": name}))
+    manifest["cycle_sha256"] = cycle_fingerprint(tmp_path, manifest)
     (tmp_path / "abfe_manifest.json").write_text(json.dumps(manifest))
     return manifest
 

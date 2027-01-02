@@ -10,12 +10,19 @@ from ..utils.abfe import (
     boresch_pull_settings,
     calculate_anchor_geometry,
     calculate_trajectory_anchor_geometry,
+    cycle_fingerprint,
     select_boresch_anchors,
     select_trajectory_boresch_anchors,
     write_anchor_index,
 )
-from ..utils.fep import render_fep_mdp, temperature_mdp_overrides
+from ..utils.fep import (
+    render_fep_mdp,
+    resolve_temperature,
+    temperature_mdp_overrides,
+    require_correct_lj_pme,
+)
 from ..utils.fep_schedule import load_optimized_schedule
+from ..utils.parse_top import molecule_blocks
 from ..utils.proc import run_cmd
 from . import setup_fep
 
@@ -104,7 +111,16 @@ def add_subcmd(subparsers):
         help="Dihedral restraint spring [kJ/mol/rad^2]",
     )
     parser.add_argument(
-        "--temperature", type=float, default=300.0, help="Temperature [K]"
+        "--temperature",
+        type=float,
+        help="Temperature [K]; default: ref_t of the MDP files",
+    )
+    parser.add_argument(
+        "--dispersion",
+        choices=["lj-pme", "correction"],
+        default="lj-pme",
+        help="Long-range dispersion: LJ-PME (GROMACS 2023 or 2024 only; others "
+        "give wrong energies) or a plain cut-off with DispCorr = EnerPres",
     )
     parser.add_argument(
         "--lj-pme-comb-rule",
@@ -189,6 +205,47 @@ def _setup_args(
     )
 
 
+def _ligand_block(topology, moltype):
+    blocks = [block for block in molecule_blocks(topology) if block.name == moltype]
+    copies = sum(block.count for block in blocks)
+    if copies != 1:
+        raise ValueError(
+            f"{topology} must contain exactly one {moltype} molecule, found {copies}"
+        )
+    if blocks[0].first_atom is None or not blocks[0].atom_names:
+        raise ValueError(
+            f"Could not locate the atoms of {moltype} in {topology}. A molecule "
+            "before it comes from an include that is not next to the topology; "
+            "preprocess it with gmx grompp -pp and use that topology"
+        )
+    return blocks[0]
+
+
+def _validate_ligand(args, complex_topology, solvent_topology):
+    """Return the one-based complex indices of the decoupled ligand."""
+    bound = _ligand_block(complex_topology, args.moltype)
+    free = _ligand_block(solvent_topology, args.moltype)
+    if bound.atom_names != free.atom_names:
+        raise ValueError(
+            f"{args.moltype} has different atom names in the complex and the "
+            "solvent topology"
+        )
+    if bound.parameters != free.parameters:
+        differing = [
+            name
+            for name, first, second in zip(
+                bound.atom_names, bound.parameters or [], free.parameters or []
+            )
+            if first != second
+        ]
+        raise ValueError(
+            f"{args.moltype} has different atom types or charges in the complex "
+            f"and the solvent topology: {', '.join(differing) or 'unknown atoms'}. "
+            "The thermodynamic cycle needs the same ligand in both legs"
+        )
+    return range(bound.first_atom, bound.first_atom + len(bound.atom_names))
+
+
 def _linspace(count):
     if count < 2:
         raise ValueError("ABFE window counts must be at least 2")
@@ -196,8 +253,6 @@ def _linspace(count):
 
 
 def run(args):
-    if args.temperature <= 0:
-        raise ValueError("--temperature must be positive")
     if args.nstdhdl <= 0:
         raise ValueError("--nstdhdl must be positive")
     if args.maxwarn < 0:
@@ -207,12 +262,30 @@ def run(args):
     if args.anchors is None and not args.ligand_selection:
         raise ValueError("--anchors or --ligand-selection is required")
 
+    if args.dispersion == "lj-pme":
+        common_overrides = {
+            "vdwtype": "PME",
+            "DispCorr": "no",
+            "lj-pme-comb-rule": args.lj_pme_comb_rule,
+        }
+    else:
+        common_overrides = {
+            "vdwtype": "Cut-off",
+            "vdw-modifier": "None",
+            "DispCorr": "EnerPres",
+        }
+
     common_mdp = _existing(args.mdp, "Base MDP")
     complex_mdp = (
         _existing(args.complex_mdp, "Complex MDP") if args.complex_mdp else common_mdp
     )
     solvent_mdp = (
         _existing(args.solvent_mdp, "Solvent MDP") if args.solvent_mdp else common_mdp
+    )
+    if not args.no_tpr:
+        require_correct_lj_pme(args.gmx, [f"vdwtype = {common_overrides['vdwtype']}"])
+    temperature = resolve_temperature(
+        (complex_mdp.read_text(), solvent_mdp.read_text()), args.temperature
     )
     complex_topology = _existing(args.complex_topology, "Complex topology")
     complex_structure = _existing(args.complex_structure, "Complex structure")
@@ -276,6 +349,8 @@ def run(args):
         )
         schedule_sources[name] = schedule_path
 
+    ligand_atoms = _validate_ligand(args, complex_topology, solvent_topology)
+
     outdir = Path(args.outdir).expanduser().resolve()
     if outdir.exists() and any(outdir.iterdir()):
         raise FileExistsError(f"Output directory is not empty: {outdir}")
@@ -335,6 +410,11 @@ def run(args):
         frame_count = 1
         anchor_score = None
         anchor_method = "automatic_single_frame"
+    if [atom in ligand_atoms for atom in anchors] != [False] * 3 + [True] * 3:
+        raise ValueError(
+            "The first three anchors must belong to the receptor and the last "
+            f"three to {args.moltype}"
+        )
     anchor_index = input_dir / "complex_abfe.ndx"
     if complex_index is None:
         run_cmd(
@@ -353,11 +433,6 @@ def run(args):
         complex_index = anchor_index
     write_anchor_index(anchor_index, anchors, complex_index)
 
-    common_overrides = {
-        "vdwtype": "PME",
-        "DispCorr": "no",
-        "lj-pme-comb-rule": args.lj_pme_comb_rule,
-    }
     restrained_settings = boresch_pull_settings(
         geometry,
         distance_spring=args.distance_spring,
@@ -380,7 +455,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     complex_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
                 **restrained_settings,
             },
@@ -395,7 +470,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     complex_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
                 **release_settings,
             },
@@ -410,7 +485,7 @@ def run(args):
                 **common_overrides,
                 **temperature_mdp_overrides(
                     solvent_mdp.read_text(),
-                    args.temperature,
+                    temperature,
                 ),
             },
             remove_prefixes=("pull",),
@@ -530,7 +605,7 @@ def run(args):
     manifest = {
         "schema_version": ABFE_SCHEMA_VERSION,
         "workflow": "abfe",
-        "temperature": args.temperature,
+        "temperature": temperature,
         "molecule_type": args.moltype,
         "anchors": anchors,
         "geometry": geometry,
@@ -547,13 +622,18 @@ def run(args):
             "angle": args.angle_spring,
             "dihedral": args.dihedral_spring,
         },
-        "long_range_method": "LJ-PME",
-        "lj_pme_comb_rule": args.lj_pme_comb_rule,
+        "long_range_method": "LJ-PME" if args.dispersion == "lj-pme" else "DispCorr",
+        "lj_pme_comb_rule": (
+            args.lj_pme_comb_rule if args.dispersion == "lj-pme" else None
+        ),
         "gmx_executable": args.gmx,
+        "lj_pme": args.dispersion == "lj-pme",
         "schedule_sources": {
             name: str(path) if path else None for name, path in schedule_sources.items()
         },
         "legs": legs,
     }
+    manifest["cycle_sha256"] = cycle_fingerprint(outdir, manifest)
     (outdir / ABFE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Generated ABFE cycle in %s", outdir)
+    return manifest

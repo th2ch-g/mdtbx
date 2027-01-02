@@ -1,3 +1,4 @@
+import itertools
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,7 @@ def _build_packmol_input(
     box,
     seed,
     tolerance,
+    image_path=None,
 ):
     x, y, z = box[:3]
     margin = tolerance / 2
@@ -48,7 +50,39 @@ def _build_packmol_input(
             "end structure",
         ]
     )
+    if image_path is not None:
+        lines.extend(
+            [
+                f"structure {image_path}",
+                "  number 1",
+                "  fixed 0.0 0.0 0.0 0.0 0.0 0.0",
+                "end structure",
+            ]
+        )
     return "\n".join(lines) + "\n"
+
+
+def _periodic_images(coordinates, box_lengths, distance):
+    """Return image atoms close enough to the box to clash with its contents."""
+    import numpy as np
+
+    shifts = np.array(
+        [s for s in itertools.product((-1, 0, 1), repeat=3) if any(s)], dtype=float
+    )
+    images = (coordinates[None] + shifts[:, None] * box_lengths).reshape(-1, 3)
+    near = np.all((images > -distance) & (images < box_lengths + distance), axis=1)
+    return images[near]
+
+
+def _write_image_pdb(path, coordinates):
+    path.write_text(
+        "".join(
+            f"HETATM{index % 100000:5d}  C   IMG A{index % 10000:4d}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00           C\n"
+            for index, (x, y, z) in enumerate(coordinates, start=1)
+        )
+        + "END\n"
+    )
 
 
 def _water_atom_groups(structure, water_resnames):
@@ -87,8 +121,10 @@ def _align_coordinates_to_reference(coordinates, reference_coordinates):
 
 
 def _wrap_fixed_coordinates(structure, fixed_indices, box_lengths, *, coordinates=None):
-    """Wrap fixed atoms without splitting a bonded component across the box."""
+    """Move whole bonded components so that their centers lie inside the box."""
     import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
 
     if coordinates is None:
         coordinates = structure.coordinates
@@ -96,25 +132,30 @@ def _wrap_fixed_coordinates(structure, fixed_indices, box_lengths, *, coordinate
     if not fixed_indices:
         return coordinates, 0
 
-    fixed = np.asarray(fixed_indices, dtype=int)
-    original = coordinates[fixed]
-    wrapped = np.mod(original, box_lengths)
-    local_index = {atom_index: index for index, atom_index in enumerate(fixed_indices)}
-    for bond in getattr(structure, "bonds", ()):
-        index_a = bond.atom1.idx
-        index_b = bond.atom2.idx
-        if index_a not in local_index or index_b not in local_index:
-            continue
-        before = original[local_index[index_b]] - original[local_index[index_a]]
-        after = wrapped[local_index[index_b]] - wrapped[local_index[index_a]]
-        if not np.allclose(before, after, atol=1.0e-6, rtol=0.0):
-            raise ValueError(
-                "Wrapping fixed coordinates would split a bonded component"
-            )
+    local = {atom_index: index for index, atom_index in enumerate(fixed_indices)}
+    bonds = [
+        (local[bond.atom1.idx], local[bond.atom2.idx])
+        for bond in getattr(structure, "bonds", ())
+        if bond.atom1.idx in local and bond.atom2.idx in local
+    ]
+    rows, columns = zip(*bonds, strict=True) if bonds else ((), ())
+    size = len(fixed_indices)
+    graph = coo_matrix((np.ones(len(bonds)), (rows, columns)), shape=(size, size))
+    count, labels = connected_components(graph, directed=False)
 
-    moved = np.any(np.abs(wrapped - original) > 1.0e-6, axis=1)
-    coordinates[fixed] = wrapped
-    return coordinates, int(np.count_nonzero(moved))
+    fixed = np.asarray(fixed_indices, dtype=int)
+    sizes = np.bincount(labels, minlength=count)
+    centers = np.stack(
+        [
+            np.bincount(labels, weights=coordinates[fixed, axis], minlength=count)
+            / sizes
+            for axis in range(3)
+        ],
+        axis=1,
+    )
+    shifts = -np.floor(centers / box_lengths) * box_lengths
+    coordinates[fixed] += shifts[labels]
+    return coordinates, int(np.count_nonzero(np.any(shifts[labels] != 0, axis=1)))
 
 
 def repack_water(
@@ -185,8 +226,14 @@ def repack_water(
         water.box = None
         water.save(str(water_path), format="pdb", overwrite=True)
 
+        images = _periodic_images(coordinates[fixed_indices], box_lengths, tolerance)
+        image_path = workdir / "images.pdb" if len(images) else None
+        if image_path is not None:
+            _write_image_pdb(image_path, images)
+
         packmol_input = _build_packmol_input(
             fixed_path=fixed_input,
+            image_path=image_path,
             water_path=water_path,
             output_path=packed_path,
             water_count=len(water_groups),
@@ -213,13 +260,13 @@ def repack_water(
 
         packed = pmd.load_file(str(packed_path))
         expected_atoms = len(fixed_indices) + len(water_groups) * atoms_per_water
-        if len(packed.atoms) != expected_atoms:
+        if len(packed.atoms) != expected_atoms + len(images):
             raise RuntimeError(
                 f"Packmol output has {len(packed.atoms)} atoms; "
-                f"expected {expected_atoms}"
+                f"expected {expected_atoms + len(images)}"
             )
 
-        packed_coordinates = np.asarray(packed.coordinates)
+        packed_coordinates = np.asarray(packed.coordinates)[:expected_atoms]
         packed_water_coordinates = packed_coordinates[len(fixed_indices) :]
         if len(packed_water_coordinates) != len(water_indices):
             raise RuntimeError("Packmol water-coordinate count mismatch")
