@@ -54,7 +54,16 @@ def read_window(dump, coordinate):
         raise ValueError(f"The coordinate is '{field('type')}', not an umbrella")
     if float(field("rate")) != 0:
         raise ValueError("The centre moves; this is a pulling run, not a window")
+    groups = re.search(r"\n\s*pull-group 0:.*?(?=\n\s*pull-ncoords\s*=)", dump, re.S)
+    members = re.findall(r"\bgroup\[\s*\d+\]\s*=\s*(\d+)", body)
+    if not groups or not members or not re.search(r"\batom\[\s*\d+\]\s*=", groups[0]):
+        raise ValueError("Cannot verify pull group membership in TPR")
+    definition = re.sub(r"(?m)^[ \t]*(?:init|k)\s*=.*$", "", body)
     return {
+        "definitions": [
+            hashlib.sha256(" ".join(groups[0].split()).encode()).hexdigest(),
+            " ".join(definition.split()),
+        ],
         "center": float(field("init")),
         "k": float(field("k")),
         "temperature": read_temperature(dump),
@@ -298,9 +307,11 @@ def main(argv=None):
         samples
     ):
         raise ValueError("Identical sample series in different windows")
-    if args.colvar:
-        if any(w["definitions"] != windows[0]["definitions"] for w in windows):
+    if any(w["definitions"] != windows[0]["definitions"] for w in windows):
+        if args.colvar:
             sys.exit("PLUMED distance definitions or index files differ")
+        sys.exit("The windows differ in pull groups or coordinate definitions")
+    if args.colvar:
         if len({(w["center"], w["k"]) for w in windows}) != len(windows):
             sys.exit("Repeated PLUMED restraint center and spring constant")
     # Equal biases on other coordinates cancel between the windows.

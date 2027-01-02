@@ -80,3 +80,6 @@ msgstr ""
 
 msgid "For checked analyses of simulated data, verify the parent runs first. Record each transformation with ``mdtbx cmd --record-analysis history.json`` or ``mdtbx pacs_trjcat --record-analysis history.json``. Supply ``--history history.json`` to ``facts.py`` with the final TPR and trajectory. See ``mdtbx skill md-analyze`` for the complete sequence."
 msgstr "シミュレーションの解析を検証する際は、先に元の計算を検証します。各変換を ``mdtbx cmd --record-analysis history.json`` または ``mdtbx pacs_trjcat --record-analysis history.json`` で記録し、最終TPRと軌跡に加えて ``--history history.json`` を ``facts.py`` に渡します。全手順は ``mdtbx skill md-analyze`` を参照してください。"
+
+msgid "Give one exact group name or number per prompt. Recreate older transformations without verified selections. The output trajectory and its TPR must use the same atom order. Regenerate trajectory facts to check for both short and long sampling intervals."
+msgstr "選択を求められるたびに、正確なグループ名または番号を1つずつ入力してください。選択内容を検証していない旧形式の変換はやり直してください。出力軌跡と TPR の原子順序は一致させる必要があります。軌跡の検証データを再生成し、サンプリング間隔の短縮と延長の両方を確認してください。"

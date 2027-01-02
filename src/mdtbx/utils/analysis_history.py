@@ -1,10 +1,15 @@
 """Trace transformed GROMACS files to the original MD segments."""
 
+import hashlib
 import json
+import re
+import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from .gmx import gmx_group, gmx_groups
 from .paths import fingerprint
 
 
@@ -114,6 +119,66 @@ def _check_join(expected, output):
     return {"frames": len(actual), "first_ps": actual[0], "last_ps": actual[-1]}
 
 
+def _groups(tpr, index):
+    if index:
+        return gmx_groups(index)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "groups.ndx"
+        subprocess.run(
+            ["gmx", "make_ndx", "-f", tpr, "-o", path],
+            input="q\n",
+            text=True,
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+        return gmx_groups(path)
+
+
+def _selection_count(command):
+    if command[1] == "convert-tpr":
+        if {"-extend", "-until", "-nsteps", "-zeroq"} & set(command):
+            raise ValueError("Record convert-tpr only for group selection")
+        return 1
+    count = 1 + ("-center" in command)
+    if "-fit" in command and _inputs(command, "-fit")[0] != "none":
+        count += 1
+    if "-pbc" in command and _inputs(command, "-pbc")[0] == "cluster":
+        count += 1
+    return count
+
+
+@contextmanager
+def _record_groups(step, tpr, index):
+    answers = step["selections"]
+    expected = _selection_count(step["command"])
+    if len(answers) != expected:
+        raise ValueError(f"Expected {expected} group selections, got {len(answers)}")
+    groups = _groups(tpr, index)
+    numbers = []
+    for answer in answers:
+        number, atoms = gmx_group(groups, answer)
+        numbers.append(number)
+    if len(set(atoms)) != len(atoms):
+        raise ValueError("Repeated atoms in output selection")
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output:
+        try:
+            yield {"input": "".join(f"{i}\n" for i in numbers), "stdout": output}
+        finally:
+            output.seek(0)
+            text = output.read()
+            sys.stdout.write(text)
+    selected = [int(n) for n in re.findall(r"(?m)^Selected\s+(\d+):", text)]
+    # GROMACS automatically selects a single available group.
+    if selected != numbers and (selected or len(groups) != 1):
+        raise ValueError(f"GROMACS selected groups {selected}, expected {numbers}")
+    step["group_number"] = number
+    step["group_name"] = groups[number][0]
+    step["atom_count"] = len(atoms)
+    step["atom_order"] = hashlib.sha256(atoms.astype("<i8").tobytes()).hexdigest()
+    if all(i == atom for i, atom in enumerate(atoms)):
+        step["ordered_count"] = len(atoms)
+
+
 @contextmanager
 def record_analysis(history, command):
     if not history:
@@ -153,19 +218,13 @@ def record_analysis(history, command):
             s.strip() for s in options.get("input", "").splitlines() if s.strip()
         ],
     }
-    if index and tool != "trjcat" and step["selections"]:
-        from .gmx import gmx_groups, gmx_group
-
-        groups = gmx_groups(index)
-        number, atoms = gmx_group(groups, step["selections"][-1].strip())
-        step["group_number"] = number
-        if all(i == atom for i, atom in enumerate(atoms)):
-            step["ordered_count"] = len(atoms)
     if tool == "trjcat":
         expected = _joined_times(command, inputs, step["selections"])
-    yield options
-    if tool == "trjcat":
+        yield options
         step["join"] = _check_join(expected, output)
+    else:
+        with _record_groups(step, tpr, index) as options:
+            yield options
     step["output"] = fingerprint(output)
     _append_step(path, step)
 
@@ -180,6 +239,7 @@ def analysis_parents(facts, runs):
 
 def _trace(facts, runs):
     topologies = {key: (key, None) for key in runs}
+    counts = {key: run.get("atoms") for key, run in runs.items()}
     trajectories = {}
     for key, run in runs.items():
         for digest in run["trajectories"]:
@@ -193,24 +253,32 @@ def _trace(facts, runs):
         inputs = [trajectories.get(digest) for digest in step["trajectories"]]
         ref = topologies.get(step["tpr"])
         groups = step["selections"]
-        group = (
-            (step.get("group_number", groups[-1].strip().casefold()), step["index"])
-            if groups
-            else None
-        )
-        if group in (("system", None), ("0", None)):
-            group = None
-        if (
-            ref
-            and ref[1] is None
-            and step.get("ordered_count")
-            and step["ordered_count"] == runs[ref[0]]["atoms"]
-        ):
-            group = None
+        group = None
+        if tool in {"trjconv", "convert-tpr"}:
+            if not step.get("atom_order") or not step.get("atom_count"):
+                raise ValueError(
+                    "Recreate the analysis history with verified group selections"
+                )
+            if len(groups) != _selection_count(step["command"]):
+                return set()
+            answer = groups[-1]
+            if answer.isdigit():
+                if int(answer) != step["group_number"]:
+                    return set()
+            elif answer.casefold() != step["group_name"].casefold():
+                return set()
+            count = counts.get(step["tpr"])
+            if not count and step["index"] is None and step["group_number"] == 0:
+                count = step["atom_count"]
+            if not count or step.get("ordered_count") != count:
+                group = (ref[1] if ref else None, step["atom_order"])
+        elif tool == "pacs_trjcat":
+            group = (groups[-1].strip().casefold(), step["index"])
         output = step["output"]
         if tool == "convert-tpr":
             if ref and groups:
                 topologies[output] = (ref[0], group or ref[1])
+                counts[output] = step["atom_count"]
         elif inputs and all(inputs):
             parents = set.union(*(i[0] for i in inputs))
             selection = inputs[0][1]

@@ -3,6 +3,8 @@
 #   mdp       parameter stored in the TPR: pattern for the whole value
 #   input     text found in a tleap, topology, or PLUMED input
 #   residues  a residue name present in the system
+#   ions      an ion label including its signed charge
+#   ligands   a residue with a matching library and parameter file
 #   system    water, lipids, or nonstandard residues are present
 #   used      an mdtbx command or a library that was used
 
@@ -50,27 +52,39 @@
 - method: ff14SB protein force field
   cite: [maier2015ff14sb]
   when:
-    input: ff14SB
+    input: '\bff14SB\b'
+    system: protein
+- method: Phosphorylated amino acids (phosaa14SB or phosaa19SB)
+  cite: [raguette2024phosaa]
+  when:
+    input: '\b(?:leaprc|frcmod)\.phosaa(?:14|19)SB\b'
+    residues: "SEP|S1P|TPO|T1P|PTR|Y1P|H[12][DE]"
 - method: TIP3P water
   cite: [jorgensen1983comparison]
   when:
-    input: leaprc\.water\.tip3p|tip3p\.itp
+    input: 'leaprc\.water\.tip3p(?![\w-])|\btip3p\.itp'
     system: water
 - method: OPC water
   cite: [izadi2014opc]
   when:
-    input: leaprc\.water\.opc|opc\.itp
+    input: leaprc\.water\.opc\b|\bopc\.itp
     system: water
 - method: Joung-Cheatham monovalent ions
   cite: [joung2008ions]
   when:
-    input: ionsjc_|leaprc\.water\.(tip3p|spce|tip4pew)
-    system: ions
+    input: 'ionsjc_|leaprc\.water\.(tip3p|spce|tip4pew)(?![\w-])'
+    ions: '(?:Li|Na|K|Rb|Cs)\+?\(\+1\)|(?:F|Cl|Br|I)-?\(-1\)'
+- method: OPC monovalent ions
+  cite: [sengupta2021monovalent]
+  when:
+    input: '\b(?:frcmod\.ionslm_126_opc|leaprc\.water\.opc)\b'
+    ions: '(?:Li|Na|K|Rb|Cs|Tl|Cu|Ag)\+?\(\+1\)|(?:F|Cl|Br|I)-?\(-1\)'
 - method: GAFF/GAFF2 small-molecule force field
   cite: [Wang2004]
   when:
-    input: gaff
-    system: nonstandard
+    input: '\bleaprc\.gaff2?\b'
+    ligands: ".+"
+    used: gen_am1bcc|gen_resp
 - method: Lipid21 force field
   cite: [dickson2022lipid21]
   when:

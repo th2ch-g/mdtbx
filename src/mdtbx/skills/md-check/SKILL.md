@@ -122,7 +122,9 @@ Run checks include supplied preprocessing logs, completion, finite forces,
 LINCS warnings and minimization convergence or the final dynamics step and
 time. The TPR is compared with logged parameters and the full supplied
 energy time range, even when averages use `-b`. Analysis checks trajectory
-gaps and repeated frames.
+gaps, short intervals and repeated or backward frames. Regenerate trajectory
+facts that predate the short-interval check. Check each uniform segment
+separately if the sampling rate changes.
 
 ## Reporting
 

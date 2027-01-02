@@ -173,6 +173,79 @@ def test_citations_follow_the_evidence():
     assert "mystery has no known reference" in problems
 
 
+def test_citations_distinguish_residue_parameters_from_loaded_defaults():
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    facts = [{"system": {"residues": {"ALA": 2, "SEP": 1}}}]
+    inputs = {
+        "tleap.in": "source leaprc.protein.ff14SB\nsource leaprc.gaff2\nsource leaprc.GLYCAM_06j-1\n"
+    }
+    assert any("SEP" in issue for issue in cite.unresolved(methods, facts, inputs, []))
+    inputs["tleap.in"] += "source leaprc.phosaa14SB\n"
+    assert cite.unresolved(methods, facts, inputs, []) == []
+    keys = {
+        key for item in cite.detect(methods, facts, inputs, []) for key in item["cite"]
+    }
+    assert "raguette2024phosaa" in keys and "Wang2004" not in keys
+    facts[0]["system"]["residues"].update(LIG=1, XXX=1)
+    inputs["tleap.in"] += "loadamberparams parm/LIG.frcmod\nloadoff parm/LIG.lib\n"
+    used = ["gen_am1bcc"]
+    issues = cite.unresolved(methods, facts, inputs, used)
+    assert len(issues) == 1 and "XXX" in issues[0]
+    assert any(
+        "Wang2004" in item["cite"] for item in cite.detect(methods, facts, inputs, used)
+    )
+
+
+@pytest.mark.parametrize(
+    "water,reference", [("opc", "sengupta2021monovalent"), ("tip3p", "joung2008ions")]
+)
+def test_ion_citations_are_specific_to_the_water_and_ion(water, reference):
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    ions = {"Na+(+1)": 4, "Cl-(-1)": 4}
+    facts = [{"system": {"ions": ions}}]
+    inputs = {"tleap.in": f"source leaprc.water.{water}"}
+    keys = {
+        key for item in cite.detect(methods, facts, inputs, []) for key in item["cite"]
+    }
+    assert keys & {"sengupta2021monovalent", "joung2008ions"} == {reference}
+    assert cite.unresolved(methods, facts, inputs, []) == []
+    ions["Mg2+(+2)"] = 1
+    assert any("Mg2+" in issue for issue in cite.unresolved(methods, facts, inputs, []))
+
+
+def test_uncovered_force_fields_need_confirmation():
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    inputs = {
+        "tleap.in": "source leaprc.protein.ff14SB\nsource leaprc.protein.ff19SB\nsource leaprc.water.opc3\nsource leaprc.lipid17"
+    }
+    facts = [
+        {"system": {"residues": {"ALA": 1, "DA5": 1}, "water": 1, "lipids": {"PC": 1}}}
+    ]
+    assert "ff14SB protein force field" not in {
+        m["method"] for m in cite.detect(methods, facts, inputs, [])
+    }
+    problems = cite.unresolved(methods, facts, inputs, [])
+    for name in ("water", "protein", "lipids", "nucleic acids"):
+        assert f"the force field of {name} was not identified" in problems
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_citation_recognizes_ligand_unit_when_filenames_differ(library):
+    methods = yaml.safe_load((CITE / "methods.yaml").read_text())
+    inputs = {"tleap.in": "source leaprc.gaff2\nloadamberparams params.frcmod\n"}
+    if library:
+        inputs["tleap.in"] += "loadoff ligand.lib\n"
+        inputs["ligand.lib"] = (
+            "!!index array str\n!entry.LIG.unit.atoms table str name\n"
+        )
+    else:
+        inputs["tleap.in"] += "LIG = loadmol2 ligand.mol2\n"
+    facts = [{"system": {"residues": {"LIG": 1}}}]
+    assert cite.unresolved(methods, facts, inputs, ["gen_resp"]) == []
+    found = cite.detect(methods, facts, inputs, ["gen_resp"])
+    assert "Wang2004" in {key for item in found for key in item["cite"]}
+
+
 def test_install_links_and_never_replaces(tmp_path):
     created = skill.install([str(tmp_path / "a")])
     assert len(created) == len(SKILLS)

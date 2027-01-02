@@ -22,6 +22,14 @@ description: Determine which papers an MD calculation must cite from its run fil
    commands use BAR. For MBAR profiles list `mbar`. Combining results with
    `analyze_rbfe` alone does not identify a free-energy estimator.
 
+   Supply the actual tleap input for each system. The script matches
+   phosphorylated residues and monovalent ions to the parameter sources.
+   For GAFF2, include the charge command in `--used` and retain the
+   `loadamberparams` and `loadoff` or `loadmol2` lines. When library and
+   parameter filenames differ, also pass the Amber library to `--input`
+   so the residue name can be read from its entries. Confirm any custom
+   parameters or overrides against the LEaP log.
+
 2. Resolve everything under **To confirm** in `CITATIONS.md`. The script exits
    non-zero while any remains. Common cases: a force field the inputs do not
    name, structures from a prediction server, a starting PDB entry.

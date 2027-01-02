@@ -369,6 +369,7 @@ def describe_trajectory(universe, path):
         result |= {
             "interval_ps": round(interval, 4),
             "gaps": int((steps > interval + tolerance).sum()),
+            "short_intervals": int((positive < interval - tolerance).sum()),
         }
     return result
 

@@ -10,6 +10,7 @@ from ..utils.abfe import (
     boresch_pull_settings,
     calculate_anchor_geometry,
     calculate_trajectory_anchor_geometry,
+    cycle_fingerprint,
     select_boresch_anchors,
     select_trajectory_boresch_anchors,
     write_anchor_index,
@@ -632,6 +633,7 @@ def run(args):
         },
         "legs": legs,
     }
+    manifest["cycle_sha256"] = cycle_fingerprint(outdir, manifest)
     (outdir / ABFE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Generated ABFE cycle in %s", outdir)
     return manifest

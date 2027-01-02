@@ -17,6 +17,11 @@ check input and output frame times, allowing a single shared boundary
 frame. Use ``-settime`` for segments whose clocks restart. Apply time
 filters later with ``trjconv``.
 
+Give one exact group name or number per prompt. Recreate older transformations
+without verified selections. The output trajectory and its TPR must use the
+same atom order. Regenerate trajectory facts to check for both short and long
+sampling intervals.
+
 .. code-block:: console
 
    $ pixi run mdtbx cmd gmx trjconv -s prd1.tpr -f prd.xtc -pbc mol -center -o whole.xtc

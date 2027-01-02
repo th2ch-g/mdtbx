@@ -4,28 +4,39 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis.analyze_rbfe import calculate
-from mdtbx.utils.fep import begin_leg_analysis, record_window, write_leg_result
+from mdtbx.utils.fep import (
+    begin_leg_analysis,
+    record_window,
+    write_leg_result,
+    preparation_hashes,
+)
 
 
-def _save_leg(path, leg, data):
+def _save_leg(path, leg, data, same_tpr=False):
     base = path.parent / leg
     base.mkdir()
     windows = [{"index": i, "directory": f"lambda_{i:03d}"} for i in range(2)]
     manifest = dict(
         schema_version=1,
+        prepared=True,
         mode=data["mode"],
         rbfe=data.get("rbfe"),
         deffnm="fep",
         windows=windows,
         run_id=leg,
     )
-    (base / "fep_manifest.json").write_text(json.dumps(manifest))
     for w in windows:
         directory = base / w["directory"]
         directory.mkdir()
-        for suffix in ("tpr", "log", "mdrun.log", "xvg"):
+        (directory / "fep.tpr").write_text(
+            "same" if same_tpr else leg + str(w["index"])
+        )
+        for suffix in ("grompp.log", "edr", "cpt", "log", "mdrun.log", "xvg"):
             (directory / f"fep.{suffix}").write_text(suffix)
-        record_window(manifest, directory, w["index"])
+        w.update(preparation_hashes(directory / "fep.tpr"))
+    (base / "fep_manifest.json").write_text(json.dumps(manifest))
+    for w in windows:
+        record_window(manifest, base / w["directory"], w["index"])
     write_leg_result(path, data, begin_leg_analysis(base, base, manifest, path))
 
 
@@ -39,6 +50,8 @@ def _save_leg(path, leg, data):
         "topology",
         "missing",
         "xvg",
+        "shared_tpr",
+        "grompp",
         "receipt",
         "new_run",
         "result",
@@ -91,8 +104,10 @@ def test_transformations_must_match(tmp_path, damage):
                 metadata["topology_sha256"] = "complex"
             if damage == "missing":
                 del data["rbfe"]
-        _save_leg(path, leg, data)
+        _save_leg(path, leg, data, damage == "shared_tpr")
     base = tmp_path / "complex"
+    if damage == "grompp":
+        (base / "lambda_000/fep.grompp.log").write_text("wrong log")
     if damage == "xvg":
         (base / "lambda_000/fep.xvg").write_text("changed")
     if damage == "receipt":

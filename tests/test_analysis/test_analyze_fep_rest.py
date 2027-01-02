@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis import analyze_fep_rest
-from mdtbx.utils.fep import hrex_input, record_window
+from mdtbx.utils.fep import preparation_hashes, hrex_input, record_window
 from mdtbx.utils.paths import fingerprint
 
 
@@ -197,13 +197,23 @@ def test_run_reuses_rerun_energies_for_convergence(tmp_path, monkeypatch):
             f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
             " Step Time\n 10 1.0\nFinished mdrun\n"
         )
-        windows.append({"index": index, "directory": directory.name})
+        (directory / "rest.grompp.log").write_text(f"grompp {index}")
+        (directory / "rest.edr").write_text("energy")
+        (directory / "rest.cpt").write_text("checkpoint")
+        windows.append(
+            {
+                "index": index,
+                "directory": directory.name,
+                **preparation_hashes(directory / "rest.tpr"),
+            }
+        )
     plumed = tmp_path / "plumed.dat"
     plumed.write_text(hrex_input(1))
     (tmp_path / "fep_manifest.json").write_text(
         json.dumps(
             {
                 "schema_version": 1,
+                "prepared": True,
                 "workflow": "fep-rest",
                 "mode": "transform",
                 "deffnm": "rest",

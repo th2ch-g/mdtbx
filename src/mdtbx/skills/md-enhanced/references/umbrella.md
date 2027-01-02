@@ -55,7 +55,11 @@ Other biases or units require a separate analysis.
 ## GROMACS pull profile
 
 `scripts/pmf.py` reads the centre, force constant, and temperature from every
-TPR and combines the windows with MBAR, with periodic distances for dihedrals:
+TPR and combines the windows with MBAR, with periodic distances for dihedrals.
+
+The GROMACS pull group definitions, including ordered members, weights and
+PBC reference atoms, and the coordinate geometry must agree across windows.
+Run `compare.py` first to check the remaining settings.
 
 ```bash
 mdtbx cmd python SKILL/scripts/pmf.py --tpr win*/us.tpr --pullx win*/us_pullx.xvg -b 200 -o pmf.csv

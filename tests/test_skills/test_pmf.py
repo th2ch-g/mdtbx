@@ -179,10 +179,28 @@ def test_pullx_without_legends_is_read_only_when_unambiguous(tmp_path):
             pmf.read_pullx(path, coordinate, 0)
 
 
+GROUPS = """
+   pull-group 0:
+     atom: not available
+     pbcatom = -1
+   pull-group 1:
+     atom (1):
+        atom[0]=8
+     pbcatom = -1
+   pull-group 2:
+     atom (1):
+        atom[0]=25
+     pbcatom = -1
+   pull-ncoords = 1
+"""
+
+
 COORDINATE = """
    pull-coord {number}:
    type                           = umbrella
    geometry                       = distance
+   group[0]                       = 1
+   group[1]                       = 2
    dim (3):
       dim[0]={x}
       dim[1]=1
@@ -207,7 +225,7 @@ def test_dihedral_arc_does_not_test_the_unsampled_sector(tmp_path, monkeypatch):
     def dump(command, **kwargs):
         section = COORDINATE.format(number=0, init=command[-1], x=1)
         section = section.replace("distance", "dihedral").replace("1000", "100")
-        return SimpleNamespace(stdout="  ref-t: 310\n" + section)
+        return SimpleNamespace(stdout="  ref-t: 310\n" + GROUPS + section)
 
     monkeypatch.setattr(pmf.subprocess, "run", dump)
     args = ["--tpr", *map(str, angles), "--pullx", *paths, "-b", "0"]
@@ -247,6 +265,7 @@ def test_other_coordinates_and_dimensions(
         center = 1.0 + 0.05 * number
         dumps[f"{number}.tpr"] = (
             "\n   ref-t:  300\n"
+            + GROUPS
             + COORDINATE.format(number=0, init=center, x=x)
             + COORDINATE.format(number=1, init=other, x=1)
             + "\n   disre = No\n"
@@ -273,6 +292,34 @@ def test_other_coordinates_and_dimensions(
         with pytest.raises(SystemExit) as stopped:
             pmf.main(arguments)
         assert message in f"{stopped.value}{capsys.readouterr().err}"
+
+
+@pytest.mark.parametrize("change", ["atom", "pbcatom", "direction"])
+def test_pull_groups_must_match_before_mbar(tmp_path, monkeypatch, change):
+    def dump(command, **kwargs):
+        other = command[-1] == "b.tpr"
+        text = (
+            "\n  ref-t: 310\n"
+            + GROUPS
+            + COORDINATE.format(number=0, init=0.71 + 0.01 * other, x=1)
+        )
+        if other:
+            if change == "atom":
+                text = text.replace("atom[0]=8", "atom[0]=18")
+            elif change == "pbcatom":
+                text = text.replace("pbcatom = -1", "pbcatom = 8")
+            else:
+                text = text.replace("= 1\n   group[1]", "= 2\n   group[1]").replace(
+                    "= 2\n   dim", "= 1\n   dim"
+                )
+        return SimpleNamespace(stdout=text)
+
+    monkeypatch.setattr(pmf.subprocess, "run", dump)
+    paths = [tmp_path / f"{i}.xvg" for i in range(2)]
+    for i, path in enumerate(paths):
+        path.write_text("".join(f"{t} {t + i}\n" for t in range(20)))
+    with pytest.raises(SystemExit, match="differ in"):
+        pmf.main(["--tpr", "a.tpr", "b.tpr", "--pullx", *map(str, paths), "-b", "0"])
 
 
 @pytest.mark.parametrize("row", ["9 0.1", "8 0.1", "10 inf", "10 nan", "10", "10 1 2"])

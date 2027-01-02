@@ -28,6 +28,9 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
 ```
 
 - The structure must be equilibrated. The MDP sets everything except lambdas.
+- `--no-grompp` and `--no-tpr` generate inputs for inspection only. Run setup
+  with preprocessing in a new directory before launching windows. Each window
+  needs the TPR and grompp log created together at setup.
 - `decouple` removes charges, then van der Waals. ΔG is for _removing_ the
   molecule from the solvent; ΔG of solvation is its negative.
 - `-b` is in ps, per window.
@@ -36,17 +39,23 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
   returns exit 3 and stops the sequence at the incomplete window.
   Resume from that window with `--start-window` and keep the checkpoint.
   To finish an interrupted extension, specify the remaining steps.
-- Keep the manifest, TPR, `*.grompp.log`, `*.log`, `*.mdrun.log`, checkpoint,
-  sample files and `*.run.json` together. Each run record binds that
+- Keep the manifest, TPR, `*.grompp.log`, `*.log`, `*.mdrun.log`, EDR,
+  checkpoint, sample files and `*.run.json` together. Each run record binds that
   window to its preparation, diagnostics and XVG (TRR for FEP/REST).
   Checkpoint continuations append diagnostics. Changed completed files stop
   continuation and analysis. Keep the original release for older runs
-  without records or repeat them in a fresh directory. A running or killed
-  window has no final sample checksum and can only yield a partial estimate.
+  without these checksums or repeat them in a fresh directory. A running or
+  killed window has no final checksum and can only yield a partial estimate.
   `analyze_fep` and `analyze_fep_rest` require complete, equal-length runs.
   Keep the same time step, start step, time origin and output interval
   in every window. Check every scheduled Delta H sample, or the rerun
   energies at the TRR output interval for FEP/REST.
+- Restore a missing checkpoint or EDR before continuing. If a fresh start is
+  intended, isolate the affected window with `--start-window K --end-window K`
+  and the ABFE leg with `--legs LEG` before using `--no-continue`. This replaces
+  every selected run. Restart exchange replicas together. A rejected launcher
+  can leave a `*.launch-failed.log` while preserving the prior verified run.
+  Check the exit status before assuming an extension completed.
 - Use `--allow-partial` only for exploratory analysis of complete rows
   from the start through a common cutoff. Missing tails set `partial`
   to true. Gaps, repeated times, malformed rows and incompatible time
@@ -57,7 +66,8 @@ mdtbx analyze_fep --path fep -b 200 --convergence-blocks 4
 - For RBFE keep each result JSON and its `.verified` file beside each other.
   Keep their relative path to the manifest and the original windows intact.
   Reanalysis of that result revokes its verification until a complete
-  analysis succeeds. Reanalyze older results before combining them.
+  analysis succeeds. The two legs must have distinct TPRs. Reanalyze older
+  results only if the original preparation and run records are verifiable.
 - `--multidir --replex 1000` needs a GROMACS with MPI and one rank per window:
   add `--mpi-launcher 'mpirun -np {ntmpi}'` or the `srun` equivalent.
 

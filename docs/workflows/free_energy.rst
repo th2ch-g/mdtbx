@@ -33,9 +33,14 @@ not the absolute final step number.
    $ pixi run mdtbx analyze_fep --path fep -b 2000
 
 Retain each window's GROMACS preprocessing log and ``*.run.json`` with
-the manifest, TPR, checkpoint, logs and samples. Analysis and continuation
-verify these records. Older runs without records require their original
-release or a fresh calculation.
+the manifest, TPR, checkpoint, EDR, logs and samples. Analysis and
+continuation verify these records. Older runs without the required
+checksums need their original release or a fresh calculation.
+
+Use ``--no-grompp`` or ``--no-tpr`` only to inspect inputs. Repeat setup
+with preprocessing in a new directory to run them. Restore missing restart
+files before continuing. Use ``--no-continue`` only to replace every selected
+window. Limit a fresh start to the affected windows and ABFE legs.
 
 For replica-exchange calculations, ``optimize_fep_schedule`` reads the final
 complete exchange-probability table and writes a damped schedule without
@@ -114,8 +119,8 @@ Both results must describe the same ordered ligand pair.
 
 Keep each leg's ``.json.verified`` file next to its JSON result and preserve
 the relative path to the manifest. Combination verifies the result and
-current window files. Reanalyze older legs and any leg whose analysis
-failed or returned a partial result before combining.
+current window files. The legs must have distinct TPRs. Repeat a failed or
+partial analysis before combining.
 
 Equilibrate both end states with ``equilibrate_fep``. Use
 ``setup_fep_rest``, ``run_fep``, and ``analyze_fep_rest`` independently for
@@ -153,6 +158,9 @@ Explicit one-based anchor atoms are recommended:
 GROMACS 2025.1 to 2026.3 give wrong energies when LJ-PME, the default of
 ``setup_abfe``, is combined with free energy, so mdtbx refuses GROMACS 2025 and
 later in that case. Use GROMACS 2024 or earlier, or ``--dispersion correction``.
+
+Keep the five leg manifests and ``abfe_manifest.json`` together. The cycle
+checksum binds each leg to its role and the original restraint settings.
 
 Inspect ``abfe_manifest.json`` before running production. Charged-ligand
 finite-size corrections are not calculated automatically; supply externally

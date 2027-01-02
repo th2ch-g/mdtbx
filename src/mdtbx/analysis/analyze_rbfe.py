@@ -135,8 +135,10 @@ def run(args):
         "topology_sha256"
     ):
         raise ValueError("RBFE requires distinct complex and solvent system topologies")
-    verify_leg_result(complex_path, complex_data)
-    verify_leg_result(solvent_path, solvent_data)
+    complex_tprs = verify_leg_result(complex_path, complex_data)
+    solvent_tprs = verify_leg_result(solvent_path, solvent_data)
+    if complex_tprs & solvent_tprs:
+        raise ValueError("RBFE complex and solvent legs share a TPR")
     values = calculate(
         complex_delta_g,
         complex_uncertainty,

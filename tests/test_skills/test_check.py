@@ -946,3 +946,19 @@ def test_reverse_times_are_not_gaps(tmp_path):
     result = facts_module.describe_trajectory(universe, tmp_path / "reverse.xtc")
     assert result["gaps"] == 0 and result["repeated_or_backward"] == 3
     assert "interval_ps" not in result
+
+
+def test_one_short_interval_invalidates_uniform_trajectory():
+    times = np.arange(101) * 0.2
+    times[75:] -= 0.1
+    universe = SimpleNamespace(
+        atoms=[0],
+        load_new=lambda _: None,
+        trajectory=[SimpleNamespace(time=t) for t in times.astype(np.float32)],
+    )
+    observed = facts_module.describe_trajectory(universe, "short.xtc")
+    assert observed["interval_ps"] == 0.2
+    assert observed["gaps"] == 0
+    assert ("trajectory-short_intervals", 0, 1) in list(
+        check.fixed_checks("analysis", {"trajectory": observed})
+    )

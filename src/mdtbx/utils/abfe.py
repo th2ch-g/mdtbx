@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -7,6 +8,8 @@ from scipy.integrate import quad
 
 # GAS_CONSTANT_KJ is also re-exported for existing importers of this module.
 from ..config import GAS_CONSTANT_KJ
+from .fep import FEP_MANIFEST
+from .paths import fingerprint
 
 ABFE_MANIFEST = "abfe_manifest.json"
 ABFE_SCHEMA_VERSION = 1
@@ -493,6 +496,18 @@ def boresch_standard_state_correction(
     )
 
 
+def cycle_fingerprint(base, manifest):
+    """Bind the correction parameters to the five prepared runs in role order."""
+    cycle = {key: value for key, value in manifest.items() if key != "cycle_sha256"}
+    legs = {}
+    for role, name in cycle["legs"].items():
+        if name != role:
+            raise ValueError(f"Unexpected ABFE leg directory for {role}: {name}")
+        legs[role] = fingerprint(base / name / FEP_MANIFEST)
+    payload = json.dumps([cycle, legs], sort_keys=True, allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def load_abfe_manifest(path):
     source = Path(path).expanduser()
     manifest_path = source if source.is_file() else source / ABFE_MANIFEST
@@ -511,4 +526,8 @@ def load_abfe_manifest(path):
     }
     if not isinstance(legs, dict) or set(legs) != expected:
         raise ValueError("ABFE manifest does not contain the required legs")
+    if not data.get("cycle_sha256"):
+        raise ValueError("Unverified ABFE cycle. Repeat setup_abfe in a new directory")
+    if data["cycle_sha256"] != cycle_fingerprint(manifest_path.parent, data):
+        raise ValueError("ABFE cycle settings or leg manifests changed since setup")
     return manifest_path.parent, data

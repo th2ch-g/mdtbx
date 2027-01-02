@@ -13,6 +13,7 @@ from ..utils.fep import (
     rbfe_metadata,
     format_lambdas,
     hrex_input,
+    preparation_hashes,
     render_fep_mdp,
     require_correct_lj_pme,
     uses_lj_pme,
@@ -473,7 +474,7 @@ def run(args):
         )
 
         if not args.no_tpr:
-            windows[-1]["tpr_sha256"] = fingerprint(output_mdp.with_suffix(".tpr"))
+            windows[-1].update(preparation_hashes(output_mdp.with_suffix(".tpr")))
 
     manifest = {
         "schema_version": FEP_SCHEMA_VERSION,

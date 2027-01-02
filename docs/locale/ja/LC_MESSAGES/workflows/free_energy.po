@@ -173,14 +173,8 @@ msgstr ""
 "topology ligandを作ります。次に ``assemble_hybrid_system`` "
 "で、complex系とsolvent系の元のligandをこのhybridに置き換えます。"
 
-msgid ""
-"Keep each leg's ``.json.verified`` file next to its JSON result and preserve "
-"the relative path to the manifest. Combination verifies the result and "
-"current window files. Reanalyze older legs and any leg whose analysis "
-"failed or returned a partial result before combining."
-msgstr ""
-"各脚の ``.json.verified`` は結果 JSON と同じディレクトリに置き、マニフェストへの相対パスを維持してください。"
-"統合時に結果と各窓の最新ファイルを照合します。旧形式の結果、解析に失敗した脚、部分結果しか得られなかった脚は統合前に再解析してください。"
+msgid "Keep each leg's ``.json.verified`` file next to its JSON result and preserve the relative path to the manifest. Combination verifies the result and current window files. The legs must have distinct TPRs. Repeat a failed or partial analysis before combining."
+msgstr "各脚の ``.json.verified`` は結果 JSON と同じディレクトリに置き、マニフェストへの相対パスを維持してください。統合時に結果と各窓の最新ファイルを照合します。両脚で同一の TPR は使用できません。解析に失敗した脚や部分結果しか得られなかった脚は、統合前に再解析してください。"
 
 #: ../../workflows/free_energy.rst:99
 msgid ""
@@ -274,8 +268,14 @@ msgstr "スケジューラ、MPI、thread設定。"
 msgid "analysis begin time and any correction terms."
 msgstr "解析開始時刻と補正項。"
 
-msgid "Retain each window's GROMACS preprocessing log and ``*.run.json`` with the manifest, TPR, checkpoint, logs and samples. Analysis and continuation verify these records. Older runs without records require their original release or a fresh calculation."
-msgstr "各ウィンドウの前処理ログと ``*.run.json`` を、マニフェスト、TPR、チェックポイント、ログ、試料データと一緒に保存します。解析時と再開時に記録を照合します。記録のない旧計算は実行当時の版で扱うか、新しいディレクトリで再計算してください。"
+msgid "Retain each window's GROMACS preprocessing log and ``*.run.json`` with the manifest, TPR, checkpoint, EDR, logs and samples. Analysis and continuation verify these records. Older runs without the required checksums need their original release or a fresh calculation."
+msgstr "各ウィンドウの前処理ログと ``*.run.json`` を、マニフェスト、TPR、チェックポイント、EDR、ログ、試料データと一緒に保存してください。解析時と再開時に記録を照合します。必要なチェックサムのない旧計算は実行当時の版で扱うか、新しいディレクトリで再計算してください。"
 
 msgid "Pass ``--rbfe-leg complex`` and ``--rbfe-leg solvent`` to the corresponding ``setup_fep --mode transform`` or ``setup_fep_rest`` calls. Keep the PMX assembly manifest with the topology or supply ``--ligand-a`` and ``--ligand-b`` explicitly. Both results must describe the same ordered ligand pair."
 msgstr "複合体と溶媒の ``setup_fep --mode transform`` または ``setup_fep_rest`` にそれぞれ ``--rbfe-leg complex`` と ``--rbfe-leg solvent`` を指定します。PMXの組み立て記録をトポロジーと一緒に保存するか、 ``--ligand-a`` と ``--ligand-b`` を明示します。両方の結果でリガンドの組と変換方向を一致させてください。"
+
+msgid "Use ``--no-grompp`` or ``--no-tpr`` only to inspect inputs. Repeat setup with preprocessing in a new directory to run them. Restore missing restart files before continuing. Use ``--no-continue`` only to replace every selected window. Limit a fresh start to the affected windows and ABFE legs."
+msgstr "``--no-grompp`` と ``--no-tpr`` は入力の確認用です。実行時は新しいディレクトリで前処理を含むセットアップを行ってください。再開に必要なファイルが不足している場合は復元してください。 ``--no-continue`` は選択した全ウィンドウを再計算します。対象のウィンドウと ABFE の脚を限定してください。"
+
+msgid "Keep the five leg manifests and ``abfe_manifest.json`` together. The cycle checksum binds each leg to its role and the original restraint settings."
+msgstr "5脚のマニフェストと ``abfe_manifest.json`` を一緒に保管してください。サイクルのチェックサムで、各脚の役割と元の拘束設定を照合します。"

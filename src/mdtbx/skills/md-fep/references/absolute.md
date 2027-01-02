@@ -17,6 +17,10 @@ mdtbx analyze_abfe --path abfe -b 2000 --symmetry-number 1
 ```
 
 - Both topologies must use the same ligand molecule type.
+- Keep the complete cycle together. The cycle checksum binds all five leg
+  manifests to their roles, anchors, geometry and restraint constants.
+  Changing a leg or a correction input requires a new setup. Use the
+  original release for older cycles without this checksum.
 - Restraint anchors decide whether the calculation works. Give
   `--anchor-trajectory` so that they are ranked by fluctuation, or choose them
   with `--anchors` (atom numbers from 1: three of the receptor, three of the

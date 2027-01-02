@@ -8,6 +8,7 @@ from ..utils.fep import (
     FEP_MANIFEST,
     FEP_SCHEMA_VERSION,
     add_rbfe_args,
+    preparation_hashes,
     rbfe_metadata,
     build_lambda_schedule,
     format_lambdas,
@@ -19,7 +20,6 @@ from ..utils.fep import (
 )
 from ..utils.fep_schedule import load_optimized_schedule
 from ..utils.gmx import grompp_log
-from ..utils.paths import fingerprint
 from ..utils.proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -336,7 +336,7 @@ def run(args):
 
         window = {"index": state, "directory": directory_name}
         if not args.no_grompp:
-            window["tpr_sha256"] = fingerprint(output_mdp.with_suffix(".tpr"))
+            window.update(preparation_hashes(output_mdp.with_suffix(".tpr")))
         for component, values in schedule.items():
             window[f"{component}_lambda"] = values[state]
         windows.append(window)

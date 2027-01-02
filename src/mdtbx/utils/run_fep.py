@@ -1,4 +1,5 @@
 import argparse
+import json
 import shlex
 import shutil
 import subprocess
@@ -11,8 +12,11 @@ from .fep import (
     require_correct_lj_pme,
     verify_fep_window,
     verify_plumed,
+    verify_preparation,
     verify_window_record,
 )
+from .gmx_log import mdrun_diagnostics
+from .paths import fingerprint
 from .proc import run_cmd
 
 LOGGER = generate_logger(__name__)
@@ -193,6 +197,90 @@ def _check_hrex(args, gmx):
     run_cmd(["bash", str(script), gmx, *launcher], log="HREX control passed")
 
 
+def _simulation_state(directory, name):
+    state = {}
+    for suffix in ("cpt", "edr", "log", "xvg", "trr", "xtc", "gro"):
+        path = directory / f"{name}.{suffix}"
+        if path.is_file():
+            stat = path.stat()
+            state[suffix] = (
+                stat.st_ino,
+                stat.st_size,
+                stat.st_mtime_ns,
+                stat.st_ctime_ns,
+            )
+    return state
+
+
+def _unchanged(directory, name, state, record):
+    if _simulation_state(directory, name) != state:
+        return False
+    if record is None:
+        return True
+    try:
+        outputs = json.loads(record).get("outputs", {})
+    except (ValueError, AttributeError):
+        return False
+    if not isinstance(outputs, dict):
+        return False
+    return all(
+        fingerprint(directory / f"{name}.{suffix}") == digest
+        for suffix, digest in outputs.items()
+        if suffix in state
+    )
+
+
+def _preflight(selected, manifest, args):
+    name = manifest["deffnm"]
+    restarting = {
+        index
+        for index, directory in selected
+        if not args.no_continue and (directory / f"{name}.cpt").is_file()
+    }
+    if args.multidir and restarting and len(restarting) != len(selected):
+        raise ValueError(
+            "All selected windows must have checkpoints for multidir continuation"
+        )
+    for index, directory in selected:
+        verify_preparation(manifest, directory, index)
+        if args.no_continue:
+            continue
+        if index in restarting:
+            for suffix in ("edr", "log", "run.json"):
+                path = directory / f"{name}.{suffix}"
+                if not path.is_file():
+                    raise FileNotFoundError(f"Missing restart file: {path}")
+        elif any(
+            (directory / f"{name}.{s}").exists() for s in ("run.json", "mdrun.log")
+        ) or _simulation_state(directory, name):
+            scope = (
+                "all selected multidir windows together"
+                if args.multidir
+                else f"only the affected window with --start-window {index} --end-window {index}"
+            )
+            raise ValueError(
+                f"Missing checkpoint in {directory}. Restore it or explicitly restart {scope} "
+                "using --no-continue. For ABFE also select the affected leg with --legs."
+            )
+    return restarting
+
+
+def _failed_launch(stderr, start):
+    with stderr.open("rb") as stream:
+        stream.seek(start)
+        attempt = stream.read()
+    status = mdrun_diagnostics(attempt.decode(errors="replace"))
+    if any(
+        status[key] for key in ("not_finite", "lincs_warnings", "constraint_failures")
+    ):
+        return False
+    if attempt.strip():
+        diagnostic = stderr.with_suffix("").with_suffix(".launch-failed.log")
+        diagnostic.write_bytes(attempt)
+        LOGGER.error("See %s for launch diagnostics", diagnostic)
+    return True
+
+
 def _run_windows(command, selected, manifest, gmx, cwd=None):
     for binary in (command[0], gmx):
         if not shutil.which(binary):
@@ -216,6 +304,7 @@ def _run_windows(command, selected, manifest, gmx, cwd=None):
     if not continuing or not stderr.exists():
         records.append(stderr)
     previous = {p: p.read_bytes() if p.exists() else None for p in records}
+    before = {d: _simulation_state(d, deffnm) for _, d in selected}
     mode = "a" if continuing else "w"
     start = None
     launched = False
@@ -227,21 +316,23 @@ def _run_windows(command, selected, manifest, gmx, cwd=None):
             if start:
                 stream.write("\n")
                 stream.flush()
-            try:
-                run_cmd(command, cwd=cwd, stderr=stream)
-                launched = True
-            except (subprocess.CalledProcessError, KeyboardInterrupt):
-                launched = True
+            run_cmd(command, cwd=cwd, stderr=stream)
+            launched = True
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
+        if start is not None:
+            launched = any(
+                not _unchanged(d, deffnm, state, previous[d / f"{deffnm}.run.json"])
+                for d, state in before.items()
+            ) or not _failed_launch(stderr, start)
+            if launched:
                 LOGGER.error("See %s for mdrun diagnostics", stderr)
-                raise
-    except (OSError, ValueError):
         if not launched:
             for path, data in previous.items():
                 if data is None:
                     path.unlink(missing_ok=True)
                 elif not path.exists() or path.read_bytes() != data:
                     path.write_bytes(data)
-            if start and continuing:
+            if start is not None and continuing and stderr not in previous:
                 with stderr.open("r+b") as stream:
                     stream.truncate(start)
         raise
@@ -285,11 +376,6 @@ def run(args):
 
     if "/" in gmx:
         gmx = str(Path(gmx).expanduser().resolve())
-    for index, directory in selected:
-        tpr = directory / f"{deffnm}.tpr"
-        if not tpr.is_file():
-            raise FileNotFoundError(f"TPR for window {index} not found: {tpr}")
-
     mdps = [directory / f"{deffnm}.mdp" for _index, directory in selected]
     require_correct_lj_pme(
         gmx,
@@ -306,14 +392,8 @@ def run(args):
     if is_fep_rest and not args.replex:
         raise ValueError("FEP/REST requires a positive --replex interval")
 
+    restarting = _preflight(selected, manifest, args)
     if args.multidir:
-        checkpoints = [
-            (directory / f"{deffnm}.cpt").is_file() for _index, directory in selected
-        ]
-        if not args.no_continue and any(checkpoints) and not all(checkpoints):
-            raise ValueError(
-                "All selected windows must have checkpoints for multidir continuation"
-            )
         command = [
             *mpi_prefix,
             gmx,
@@ -326,7 +406,7 @@ def run(args):
             deffnm,
             *runtime_options,
         ]
-        if not args.no_continue and all(checkpoints):
+        if restarting:
             command.extend(["-cpi", f"{deffnm}.cpt"])
         if args.replex:
             command.extend(["-replex", str(args.replex)])
@@ -353,7 +433,7 @@ def run(args):
             *runtime_options,
         ]
         checkpoint = directory / f"{deffnm}.cpt"
-        if not args.no_continue and checkpoint.is_file():
+        if index in restarting:
             command.extend(["-cpi", checkpoint.name])
         progress.extend(
             _run_windows(command, [(index, directory)], manifest, gmx, directory)

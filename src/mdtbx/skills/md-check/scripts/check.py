@@ -239,6 +239,12 @@ def fixed_checks(stage, facts):
     else:
         for name in ("repeated_or_backward", "gaps"):
             yield f"trajectory-{name}", 0, lookup(facts, f"trajectory/{name}")
+        if lookup(facts, "trajectory/interval_ps") is not None:
+            yield (
+                "trajectory-short_intervals",
+                0,
+                lookup(facts, "trajectory/short_intervals"),
+            )
 
 
 def _snap(charge):

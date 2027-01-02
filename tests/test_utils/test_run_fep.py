@@ -1,12 +1,13 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from mdtbx.utils import run_fep
-from mdtbx.utils.fep import hrex_input
+from mdtbx.utils.fep import hrex_input, preparation_hashes
 from mdtbx.utils.paths import fingerprint
 
 
@@ -41,21 +42,52 @@ def _fep_setup(tmp_path, count=3):
         directory = base / name
         directory.mkdir()
         (directory / "fep.tpr").write_text("tpr")
-        (directory / "fep.xvg").write_text("samples")
-        (directory / "fep.trr").write_text("trajectory")
-        (directory / "fep.log").write_text(
-            f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
-            " Step Time\n 10 1.0\nFinished mdrun\n"
+        (directory / "fep.grompp.log").write_text(f"grompp {index}")
+        windows.append(
+            {
+                "index": index,
+                "directory": directory.name,
+                **preparation_hashes(directory / "fep.tpr"),
+            }
         )
-        windows.append({"index": index, "directory": name})
     manifest = {
         "schema_version": 1,
+        "prepared": True,
         "mode": "decouple",
         "deffnm": "fep",
         "windows": windows,
     }
     (base / "fep_manifest.json").write_text(json.dumps(manifest))
     return base
+
+
+def _outputs(directory):
+    index = int(directory.name.split("_")[-1])
+    (directory / "fep.xvg").write_text("samples")
+    (directory / "fep.trr").write_text("trajectory")
+    (directory / "fep.log").write_text(
+        f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
+        " Step Time\n 10 1.0\nFinished mdrun\n"
+    )
+    (directory / "fep.edr").write_text("energy")
+    (directory / "fep.cpt").write_text("checkpoint")
+
+
+def _capture_mdrun(monkeypatch):
+    calls = []
+
+    def simulate(command, **kwargs):
+        calls.append((command, kwargs))
+        if "mdrun" not in command:
+            return
+        if "-multidir" in command:
+            for name in command[command.index("-multidir") + 1 : command.index("-s")]:
+                _outputs(Path(name))
+        else:
+            _outputs(kwargs["cwd"])
+
+    monkeypatch.setattr(run_fep, "run_cmd", simulate)
+    return calls
 
 
 def _args(base, **overrides):
@@ -80,17 +112,12 @@ def _args(base, **overrides):
 
 def test_run_selected_windows_sequentially_and_continues(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
-    (base / "lambda_001" / "fep.cpt").write_text("checkpoint")
+    _outputs(base / "lambda_001")
     (base / "lambda_001/fep.mdrun.log").write_text("previous diagnostics\n")
     run_fep.record_window(
         json.loads((base / "fep_manifest.json").read_text()), base / "lambda_001", 1
     )
-    calls = []
-    monkeypatch.setattr(
-        run_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+    calls = _capture_mdrun(monkeypatch)
 
     run_fep.run(
         _args(
@@ -113,12 +140,7 @@ def test_run_selected_windows_sequentially_and_continues(tmp_path, monkeypatch):
 
 def test_multidir_uses_one_mdrun_invocation(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
-    calls = []
-    monkeypatch.setattr(
-        run_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+    calls = _capture_mdrun(monkeypatch)
 
     run_fep.run(_args(base, multidir=True, replex=100))
 
@@ -131,12 +153,7 @@ def test_multidir_uses_one_mdrun_invocation(tmp_path, monkeypatch):
 
 def test_gpu_offload_adds_validated_gromacs_options(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
-    calls = []
-    monkeypatch.setattr(
-        run_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+    calls = _capture_mdrun(monkeypatch)
 
     run_fep.run(_args(base, gpu_offload=True))
 
@@ -168,12 +185,7 @@ def test_fep_rest_adds_plumed_hrex_options(tmp_path, monkeypatch):
     plumed = base / "plumed.dat"
     manifest.update(_plumed(base), gmx_executable="gmx_mpi")
     manifest_path.write_text(json.dumps(manifest))
-    calls = []
-    monkeypatch.setattr(
-        run_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+    calls = _capture_mdrun(monkeypatch)
 
     run_fep.run(_args(base, multidir=True, replex=100, gmx=None))
 
@@ -198,12 +210,7 @@ def test_fep_rest_accepts_scheduler_launcher_template(tmp_path, monkeypatch):
     manifest = json.loads(manifest_path.read_text())
     manifest.update(_plumed(base))
     manifest_path.write_text(json.dumps(manifest))
-    calls = []
-    monkeypatch.setattr(
-        run_fep,
-        "run_cmd",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
+    calls = _capture_mdrun(monkeypatch)
 
     run_fep.run(
         _args(
@@ -245,10 +252,15 @@ def test_fep_rest_requires_exchange(tmp_path):
 
 def test_stops_at_first_incomplete_window(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
-    path = base / "lambda_000" / "fep.log"
-    path.write_text(path.read_text().replace("10 1.0", "5 0.5"))
     calls = []
-    monkeypatch.setattr(run_fep, "run_cmd", lambda *a, **kw: calls.append(a))
+
+    def stop(command, cwd, **kwargs):
+        calls.append(command)
+        _outputs(cwd)
+        path = cwd / "fep.log"
+        path.write_text(path.read_text().replace("10 1.0", "5 0.5"))
+
+    monkeypatch.setattr(run_fep, "run_cmd", stop)
     with pytest.raises(RuntimeError, match="expected step 10, last step 5"):
         run_fep.run(_args(base, maxh=0.001))
     assert len(calls) == 1
@@ -258,6 +270,8 @@ def test_multidir_diagnostics_follow_each_window(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
 
     def warning(command, **kwargs):
+        for directory in base.glob("lambda_*"):
+            _outputs(directory)
         kwargs["stderr"].write(
             "Water molecule starting at atom 10 can not be settled.\n"
         )
@@ -297,7 +311,7 @@ def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch, f
     base = _fep_setup(tmp_path)
     manifest = json.loads((base / "fep_manifest.json").read_text())
     for i, d in enumerate(sorted(base.glob("lambda_*"))):
-        (d / "fep.cpt").write_text("cpt")
+        _outputs(d)
         (d / "fep.mdrun.log").write_text(f"first {i}")
         run_fep.record_window(manifest, d, i)
 
@@ -315,7 +329,7 @@ def test_multidir_failed_restart_preserves_every_stderr(tmp_path, monkeypatch, f
 def test_changed_samples_are_rejected_before_resume(tmp_path, monkeypatch):
     base = _fep_setup(tmp_path)
     directory = base / "lambda_000"
-    (directory / "fep.cpt").write_text("cpt")
+    _outputs(directory)
     (directory / "fep.mdrun.log").write_text("first run\n")
     run_fep.record_window(
         json.loads((base / "fep_manifest.json").read_text()), directory, 0
@@ -335,7 +349,7 @@ def test_failed_exec_keeps_completed_window(tmp_path, launcher, no_continue):
     manifest = json.loads((base / "fep_manifest.json").read_text())
     before = {}
     for i, d in enumerate(sorted(base.glob("lambda_*"))):
-        (d / "fep.cpt").write_text("cpt")
+        _outputs(d)
         (d / "fep.mdrun.log").write_text("previous log")
         run_fep.record_window(manifest, d, i)
         for path in d.iterdir():
@@ -359,8 +373,72 @@ def test_preparation_failure_keeps_earlier_completion(tmp_path):
     manifest["windows"][1]["tpr_sha256"] = "different"
     path.write_text(json.dumps(manifest))
     first = base / "lambda_000"
+    _outputs(first)
     (first / "fep.mdrun.log").write_text("saved")
     run_fep.record_window(manifest, first, 0)
     with pytest.raises(ValueError, match="TPR changed"):
         run_fep.run(_args(base, multidir=True, no_continue=True))
     assert run_fep.verify_window_record(manifest, first, 0)
+
+
+@pytest.mark.parametrize(
+    "change", ["deferred", "missing_hash", "grompp", "cpt", "edr", "unrecorded"]
+)
+def test_preflight_rejects_bad_last_window_before_launch(tmp_path, monkeypatch, change):
+    base = _fep_setup(tmp_path)
+    path = base / "fep_manifest.json"
+    manifest = json.loads(path.read_text())
+    last = base / "lambda_002"
+    if change == "deferred":
+        manifest["prepared"] = False
+    elif change == "missing_hash":
+        del manifest["windows"][-1]["tpr_sha256"]
+    elif change == "grompp":
+        (last / "fep.grompp.log").write_text("another window")
+    elif change == "unrecorded":
+        (last / "fep.log").write_text("aborted")
+    else:
+        _outputs(last)
+        (last / "fep.mdrun.log").write_text("saved")
+        run_fep.record_window(manifest, last, 2)
+        (last / f"fep.{change}").unlink()
+    path.write_text(json.dumps(manifest))
+    calls = _capture_mdrun(monkeypatch)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        run_fep.run(_args(base))
+    assert calls == []
+    assert not (base / "lambda_000/fep.run.json").exists()
+
+
+@pytest.mark.parametrize("multidir", [False, True])
+@pytest.mark.parametrize("started", [False, True])
+def test_nonzero_launcher_exit_preserves_only_unchanged_runs(
+    tmp_path, monkeypatch, multidir, started
+):
+    base = _fep_setup(tmp_path)
+    manifest = json.loads((base / "fep_manifest.json").read_text())
+    dirs = sorted(base.glob("lambda_*"))
+    for i, directory in enumerate(dirs):
+        _outputs(directory)
+        (directory / "fep.mdrun.log").write_text(f"original {i}")
+        run_fep.record_window(manifest, directory, i)
+
+    def fail(command, **kwargs):
+        kwargs["stderr"].write("MPI launch failed\n")
+        if started:
+            (dirs[0] / "fep.edr").write_text("new energy")
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(run_fep, "run_cmd", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        run_fep.run(_args(base, multidir=multidir, mpi_launcher="mpirun --bad"))
+    for i, directory in enumerate(dirs):
+        changed = started and (i == 0 or multidir)
+        assert run_fep.verify_window_record(
+            manifest, directory, i, allow_pending=True
+        ) == (not changed)
+        assert (
+            "MPI launch failed" in (directory / "fep.mdrun.log").read_text()
+        ) == changed
+    if not started:
+        assert "MPI launch failed" in (dirs[0] / "fep.launch-failed.log").read_text()

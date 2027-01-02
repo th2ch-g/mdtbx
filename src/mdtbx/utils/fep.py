@@ -363,29 +363,48 @@ def _tpr_parameters(gmx, path):
         return dict(re.findall(r"(?m)^\s*([\w-]+)\s*=\s*(\S+)", mdp.read_text()))
 
 
-def _window_inputs(manifest, directory, index):
+def preparation_hashes(tpr):
+    return {
+        "tpr_sha256": fingerprint(tpr),
+        "grompp_sha256": fingerprint(tpr.with_suffix(".grompp.log")),
+    }
+
+
+def verify_preparation(manifest, directory, index):
+    window = manifest["windows"][index]
+    if manifest.get("prepared") is not True or not all(
+        window.get(key) for key in ("tpr_sha256", "grompp_sha256")
+    ):
+        raise ValueError(
+            f"Unverified preparation in {directory}. Repeat setup with grompp in a new directory"
+        )
     if manifest.get("workflow") == "fep-rest":
         verify_plumed(directory.parent, manifest)
     tpr = directory / (manifest["deffnm"] + ".tpr")
-    digest = fingerprint(tpr)
-    expected = manifest["windows"][index].get("tpr_sha256")
-    if expected and expected != digest:
+    hashes = preparation_hashes(tpr)
+    if window["tpr_sha256"] != hashes["tpr_sha256"]:
         raise ValueError(f"TPR changed since setup: {tpr}")
+    if window["grompp_sha256"] != hashes["grompp_sha256"]:
+        raise ValueError(
+            f"Preprocessing log changed since setup: {tpr.with_suffix('.grompp.log')}"
+        )
+
+
+def _window_inputs(manifest, directory, index):
+    verify_preparation(manifest, directory, index)
     return {
         "index": index,
         "manifest": hashlib.sha256(
             json.dumps(manifest, sort_keys=True).encode()
         ).hexdigest(),
-        "tpr": digest,
+        "tpr": manifest["windows"][index]["tpr_sha256"],
     }
 
 
 def _window_outputs(manifest, directory):
     name = manifest["deffnm"]
     samples = "trr" if manifest.get("workflow") == "fep-rest" else "xvg"
-    suffixes = ["log", "mdrun.log", samples]
-    if (directory / f"{name}.cpt").is_file():
-        suffixes.append("cpt")
+    suffixes = ["log", "mdrun.log", samples, "cpt", "edr"]
     return {suffix: fingerprint(directory / f"{name}.{suffix}") for suffix in suffixes}
 
 
@@ -568,3 +587,4 @@ def verify_leg_result(path, result):
         raise ValueError(f"Stale RBFE result. Reanalyze the leg: {path}")
     for window in manifest["windows"]:
         verify_window_record(manifest, base / window["directory"], window["index"])
+    return {window["tpr_sha256"] for window in manifest["windows"]}

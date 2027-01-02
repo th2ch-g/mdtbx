@@ -14,17 +14,30 @@ def test_record_analysis_checks_both_segments_and_reduction(tmp_path, monkeypatc
     import json
     from mdtbx.utils.analysis_history import analysis_parents
     from mdtbx.utils.paths import fingerprint
+    from mdtbx.utils import analysis_history
 
     monkeypatch.chdir(tmp_path)
     Path("p.tpr").write_text("p.tpr")
     _trajectory("a.xtc", [0, 1, 2])
     _trajectory("b.xtc", [2, 3, 4])
+    groups = analysis_history._groups
+    monkeypatch.setattr(
+        analysis_history,
+        "_groups",
+        lambda tpr, index: (
+            groups(tpr, index)
+            if index
+            else [("System", list(range(10))), ("Protein", [0, 1]), ("Backbone", [0])]
+        ),
+    )
 
     def write_output(command, **kwargs):
         output = command[command.index("-o") + 1]
         if output == "joined.xtc":
             _trajectory(output, [0, 1, 2, 3, 4])
         else:
+            for number in kwargs["input"].splitlines():
+                kwargs["stdout"].write(f"Selected {number}: 'group'\n")
             Path(output).write_text(output)
 
     monkeypatch.setattr(cmd, "run_cmd", write_output)
@@ -49,6 +62,7 @@ def test_record_analysis_checks_both_segments_and_reduction(tmp_path, monkeypatc
         "segment2": {"trajectories": [fingerprint("b.xtc")]},
     }
     assert analysis_parents(facts, runs) == set(runs)
+
     assert not analysis_parents(facts | {"trajectory_sha256": "other"}, runs)
     assert not analysis_parents(facts | {"tpr_sha256": "other"}, runs)
     assert not analysis_parents(
@@ -56,6 +70,26 @@ def test_record_analysis_checks_both_segments_and_reduction(tmp_path, monkeypatc
     )
     facts["history"][-1]["selections"] = ["Backbone"]
     assert not analysis_parents(facts, runs)
+
+    Path("fit.ndx").write_text("[ System ]\n1 2\n[ Atom ]\n1\n")
+    record(
+        "gmx trjconv -s fit.tpr -n fit.ndx -f fit.xtc -o again.xtc -fit trans",
+        "Atom\nSystem\n",
+    )
+    facts.update(
+        trajectory_sha256=fingerprint("again.xtc"),
+        history=json.loads(Path("history.json").read_text()),
+    )
+    assert analysis_parents(facts, runs) == set(runs)
+
+    Path("other.ndx").write_text("[ Same ]\n1 2\n[ Reversed ]\n2 1\n")
+    for subset in ("Same", "Reversed"):
+        record(f"gmx convert-tpr -s p.tpr -n other.ndx -o {subset}.tpr", subset + "\n")
+        facts.update(
+            tpr_sha256=fingerprint(f"{subset}.tpr"),
+            history=json.loads(Path("history.json").read_text()),
+        )
+        assert bool(analysis_parents(facts, runs)) == (subset == "Same")
 
     Path("index.ndx").write_text("[ System ]\n1 2 3\n[ Protein ]\n1 2\n")
     runs[fingerprint("p.tpr")]["atoms"] = 3
@@ -71,6 +105,48 @@ def test_record_analysis_checks_both_segments_and_reduction(tmp_path, monkeypatc
         history=json.loads(Path("history.json").read_text()),
     )
     assert analysis_parents(facts, runs) == set(runs)
+
+
+@pytest.mark.parametrize(
+    "options,answers",
+    [
+        ("", "N\nCA\n"),
+        ("-center", "CA\n"),
+        ("-fit rot+trans", "N\nN\nCA\n"),
+        ("-pbc cluster", "N\n"),
+        ("-fit none", "N\nCA\n"),
+    ],
+)
+def test_surplus_or_missing_answers_are_rejected(
+    tmp_path, monkeypatch, options, answers
+):
+    import io
+    from mdtbx.utils.analysis_history import record_analysis
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("run.xtc", "run.tpr", "index.ndx"):
+        Path(name).touch()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(answers))
+    command = f"gmx trjconv -s run.tpr -f run.xtc -o sub.xtc -n index.ndx {options}"
+    with pytest.raises(ValueError, match="group selections"):
+        with record_analysis("history.json", command.split()):
+            pytest.fail("should reject before launch")
+    assert not Path("history.json").exists()
+
+
+def test_record_checks_the_group_gromacs_consumed(tmp_path, monkeypatch):
+    import io
+    from mdtbx.utils.analysis_history import record_analysis
+
+    monkeypatch.chdir(tmp_path)
+    Path("run.tpr").touch()
+    Path("index.ndx").write_text("[ CA ]\n2 4\n[ N ]\n1 3\n")
+    command = "gmx convert-tpr -s run.tpr -o sub.tpr -n index.ndx".split()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("CA\n"))
+    with pytest.raises(ValueError, match="GROMACS selected"):
+        with record_analysis("history.json", command) as options:
+            options["stdout"].write("Selected 1: 'N'\n")
+    assert not Path("history.json").exists()
 
 
 def _trajectory(path, times):

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from mdtbx.analysis import analyze_fep
-from mdtbx.utils.fep import record_window
+from mdtbx.utils.fep import preparation_hashes, record_window
 
 
 pytestmark = pytest.mark.usefixtures("fep_tpr_parameters")
@@ -27,9 +27,19 @@ def _fep_setup(tmp_path):
             f"Input Parameters:\n   integrator = md\n   init-step = 0\n   dt = 0.1\n   nsteps = 10\n   init-lambda-state = {index}\n\n"
             " Step Time\n 10 1.0\nFinished mdrun\n"
         )
-        windows.append({"index": index, "directory": name})
+        (directory / "fep.grompp.log").write_text(f"grompp {index}")
+        (directory / "fep.edr").write_text("energy")
+        (directory / "fep.cpt").write_text("checkpoint")
+        windows.append(
+            {
+                "index": index,
+                "directory": directory.name,
+                **preparation_hashes(directory / "fep.tpr"),
+            }
+        )
     manifest = {
         "schema_version": 1,
+        "prepared": True,
         "mode": "transform",
         "deffnm": "fep",
         "windows": windows,
@@ -58,12 +68,16 @@ def _args(base, **overrides):
     return SimpleNamespace(**values)
 
 
-@pytest.mark.parametrize("suffix", ["xvg", "tpr", "mdrun.log", "log"])
+@pytest.mark.parametrize(
+    "suffix", ["xvg", "tpr", "mdrun.log", "log", "edr", "grompp.log", "cpt"]
+)
 def test_rejects_swapped_window_files_even_for_partial_analysis(tmp_path, suffix):
     base = _fep_setup(tmp_path)
     path = base / "lambda_000" / f"fep.{suffix}"
     path.write_text(path.read_text().replace(" 0\n", " 9\n") + "# changed\n")
-    with pytest.raises(ValueError, match="Changed window output|recorded run"):
+    with pytest.raises(
+        ValueError, match="Changed window output|recorded run|changed since setup"
+    ):
         analyze_fep.run(_args(base, allow_partial=True))
 
 

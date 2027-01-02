@@ -55,6 +55,11 @@ use an analysis-only protocol and report the unverified parentage.
 
    The groups are read from standard input in the order: centre or fit, then
    output. Add `-n index.ndx` for groups of your own.
+   Use one exact group name or number per prompt. A clustering group comes
+   before the output group with `-pbc cluster`. Remove unused answers when
+   changing options. Recording checks the GROMACS selections and preserves
+   the order of the output atoms. Recreate older transformations without
+   verified selections before using them as evidence.
 
    A complex can still be split between images; put all its chains in the
    centring group or use `-pbc cluster`, and look at the result.

@@ -18,6 +18,7 @@
 | `system/disulfides`, `system/residues/NAME`               | SG–SG bonds, non-water residues                                                     |
 | `system/restraints/atoms`, `.../groups/N/force_constants` | position restraints that are active in this TPR                                     |
 | `trajectory/frames`, `first_ps`, `last_ps`, `interval_ps` | the trajectory read                                                                 |
+| `trajectory/short_intervals`, `trajectory/gaps`           | positive intervals shorter or longer than the median beyond time precision          |
 | `log/version`, `log/last_ps`                              | the run                                                                             |
 | `energy_times/first_ps`, `energy_times/last_ps`           | full EDR range reported by GROMACS, in ps                                           |
 | `energy/Temperature/average`                              | from `gmx energy`; `null` when the term does not exist                              |
